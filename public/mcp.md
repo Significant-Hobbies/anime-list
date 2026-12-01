@@ -46,6 +46,10 @@ Endpoint:  https://anime.significanthobbies.com/api/mcp
 
 - get_watchlist_entry  — Read one season or manga entry by catalog ID.
 
+- get_schedule_items  — Read the titles and viewing pace in your plan.
+
+- get_schedule_timeline  — Read your viewing plan and upcoming episode ranges.
+
 - get_user_preferences / update_user_preferences  — Inspect, save or clear your discovery preferences.
 
 - record_recommendation_feedback / get_recommendation_feedback  — Record a reaction or read earlier feedback.
