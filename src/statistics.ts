@@ -12,65 +12,37 @@ import {
   getTypeDistribution,
 } from './utils/statistics';
 
-export const getAnimeStats = async (animeList: CatalogStatsItem[]): Promise<AnimeStats> => {
-  const data = animeList;
+type DistributionRanges = Readonly<Record<keyof typeof DISTRIBUTION_RANGES, readonly number[]>>;
 
+function computeCatalogStats(data: CatalogStatsItem[], ranges: DistributionRanges): AnimeStats {
   const percentiles: Record<string, Percentiles> = {};
   Object.entries(PERCENTILE_FIELDS).forEach(([key, field]) => {
     percentiles[key] = getPercentiles(data, field);
   });
 
-  const distributions = {
-    score: getDistribution(data, DISTRIBUTION_RANGES.score, AnimeField.Score),
-    members: getDistribution(data, DISTRIBUTION_RANGES.members, AnimeField.Members),
-    favorites: getDistribution(data, DISTRIBUTION_RANGES.favorites, AnimeField.Favorites),
-    yearDistribution: getDistribution(data, DISTRIBUTION_RANGES.years, AnimeField.Year),
-  };
-
   return {
     totalAnime: data.length,
-    scoreDistribution: distributions.score,
-    membersDistribution: distributions.members,
-    favoritesDistribution: distributions.favorites,
-    yearDistribution: distributions.yearDistribution,
+    scoreDistribution: getDistribution(data, ranges.score, AnimeField.Score),
+    membersDistribution: getDistribution(data, ranges.members, AnimeField.Members),
+    favoritesDistribution: getDistribution(data, ranges.favorites, AnimeField.Favorites),
+    yearDistribution: getDistribution(data, ranges.years, AnimeField.Year),
     percentiles,
     genreCounts: getFieldCounts(data, AnimeField.Genres),
     themeCounts: getFieldCounts(data, AnimeField.Themes),
     demographicCounts: getFieldCounts(data, AnimeField.Demographics),
     typeDistribution: getTypeDistribution(data),
   };
-};
+}
+
+export const getAnimeStats = async (animeList: CatalogStatsItem[]): Promise<AnimeStats> =>
+  computeCatalogStats(animeList, DISTRIBUTION_RANGES);
 
 export const getMangaStats = async (
   mangaList: CatalogStatsItem[] | null = null
 ): Promise<AnimeStats> => {
   const data =
     mangaList ?? (await import('./store/mangaStore').then((m) => m.mangaStore.getMangaList()));
-
-  const percentiles: Record<string, Percentiles> = {};
-  Object.entries(PERCENTILE_FIELDS).forEach(([key, field]) => {
-    percentiles[key] = getPercentiles(data, field);
-  });
-
-  const distributions = {
-    score: getDistribution(data, MANGA_DISTRIBUTION_RANGES.score, AnimeField.Score),
-    members: getDistribution(data, MANGA_DISTRIBUTION_RANGES.members, AnimeField.Members),
-    favorites: getDistribution(data, MANGA_DISTRIBUTION_RANGES.favorites, AnimeField.Favorites),
-    yearDistribution: getDistribution(data, MANGA_DISTRIBUTION_RANGES.years, AnimeField.Year),
-  };
-
-  return {
-    totalAnime: data.length,
-    scoreDistribution: distributions.score,
-    membersDistribution: distributions.members,
-    favoritesDistribution: distributions.favorites,
-    yearDistribution: distributions.yearDistribution,
-    percentiles,
-    genreCounts: getFieldCounts(data, AnimeField.Genres),
-    themeCounts: getFieldCounts(data, AnimeField.Themes),
-    demographicCounts: getFieldCounts(data, AnimeField.Demographics),
-    typeDistribution: getTypeDistribution(data),
-  };
+  return computeCatalogStats(data, MANGA_DISTRIBUTION_RANGES);
 };
 
 export type { AnimeStats };
