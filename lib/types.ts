@@ -2,6 +2,7 @@ export interface AnimeSummary {
   id: number;
   score: number;
   points: number;
+  recommendationMatches?: string[];
   name: string;
   title_english?: string;
   link: string;

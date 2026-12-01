@@ -13,7 +13,7 @@ import {
   parseAsInteger,
 } from 'nuqs';
 import { useResourceQuery as useQuery } from '@/lib/use-resource-query';
-import type { SearchFilter, SearchResponse } from '@/lib/types';
+import type { SearchFilter, SearchResponse, WatchlistTag } from '@/lib/types';
 import {
   getFields,
   getFilterActions,
@@ -167,6 +167,131 @@ function useAnimeSearchSort(signedIn: boolean) {
   return { sort, sortOptions, setSortBy };
 }
 
+function buildCatalogFilters({
+  selectedGenres,
+  searchText,
+  minMembers,
+  seasonOption,
+  activeAdvancedFilters,
+}: {
+  selectedGenres: string[];
+  searchText: string;
+  minMembers: number;
+  seasonOption?: (typeof SEASON_OPTIONS)[number];
+  activeAdvancedFilters: SearchFilter[];
+}) {
+  const allFilters: SearchFilter[] = [];
+
+  if (selectedGenres.length > 0) {
+    allFilters.push({
+      field: 'genres',
+      action: 'INCLUDES_ALL',
+      value: selectedGenres,
+    });
+  }
+
+  if (searchText.trim()) {
+    allFilters.push({
+      field: 'title',
+      action: 'CONTAINS',
+      value: searchText.trim(),
+    });
+  }
+
+  if (minMembers > 0) {
+    allFilters.push({
+      field: 'members',
+      action: 'GREATER_THAN_OR_EQUALS',
+      value: minMembers,
+    });
+  }
+
+  if (seasonOption) {
+    allFilters.push(
+      { field: 'season', action: 'EQUALS', value: seasonOption.season },
+      { field: 'year', action: 'EQUALS', value: seasonOption.year }
+    );
+  }
+
+  return [...allFilters, ...activeAdvancedFilters];
+}
+
+function animeSearchQueryKey(
+  key: string,
+  {
+    sortBy,
+    hideWatched,
+    includeWatched,
+  }: {
+    sortBy?: string;
+    hideWatched: string[];
+    includeWatched: string[];
+  }
+) {
+  return sortBy === RECOMMENDED_SORT || hideWatched.length > 0 || includeWatched.length > 0
+    ? ['watchlist', 'search', key]
+    : ['search', key];
+}
+
+function AnimeWatchlistFilters({
+  tags,
+  selectedTags,
+  mode,
+  onModeChange,
+  onToggleTag,
+}: {
+  tags?: WatchlistTag[];
+  selectedTags: string[];
+  mode: 'hide' | 'show';
+  onModeChange: (mode: 'hide' | 'show') => void;
+  onToggleTag: (tag: string) => void;
+}) {
+  if (!tags?.length) return null;
+  return (
+    <FilterSection label="List">
+      <p className="mb-2 text-xs text-muted-foreground">
+        Choose which watchlist tags to hide or show. An empty selection applies no tag filter.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          value={mode}
+          options={[
+            { value: 'hide' as const, label: 'Hide selected tags' },
+            { value: 'show' as const, label: 'Show only selected tags' },
+          ]}
+          onChange={(val) => {
+            if (val !== mode) trackDiscoveryEvent('discovery.list_filter_changed');
+            onModeChange(val);
+          }}
+        />
+        {tags.map((tag) => {
+          const active = selectedTags.includes(tag.tag);
+          const color = resolveTagColor(tag.tag, tag.color);
+          return (
+            <button
+              key={tag.tag}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                onToggleTag(tag.tag);
+                trackDiscoveryEvent('discovery.list_filter_changed');
+              }}
+              className="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+              style={{
+                borderColor: active ? color : toRgba(color, 0.25),
+                backgroundColor: active ? toRgba(color, 0.15) : 'transparent',
+                color: active ? color : toRgba(color, 0.7),
+              }}
+            >
+              {tag.tag}
+            </button>
+          );
+        })}
+      </div>
+    </FilterSection>
+  );
+}
+
 type FilterBuilderProps = {
   initialSearchData?: SearchResponse;
   initialSearchKey?: string;
@@ -267,43 +392,14 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   const offset = (currentPage - 1) * pagesize;
 
   const buildSearchOpts = useCallback(() => {
-    const allFilters: SearchFilter[] = [];
-
-    if (selectedGenres.length > 0) {
-      allFilters.push({
-        field: 'genres',
-        action: 'INCLUDES_ALL',
-        value: selectedGenres,
-      });
-    }
-
-    if (searchText.trim()) {
-      allFilters.push({
-        field: 'title',
-        action: 'CONTAINS',
-        value: searchText.trim(),
-      });
-    }
-
-    if (minMembers > 0) {
-      allFilters.push({
-        field: 'members',
-        action: 'GREATER_THAN_OR_EQUALS',
-        value: minMembers,
-      });
-    }
-
-    if (seasonOption) {
-      allFilters.push(
-        { field: 'season', action: 'EQUALS', value: seasonOption.season },
-        { field: 'year', action: 'EQUALS', value: seasonOption.year }
-      );
-    }
-
-    allFilters.push(...activeAdvancedFilters);
-
     return {
-      filters: allFilters,
+      filters: buildCatalogFilters({
+        selectedGenres,
+        searchText,
+        minMembers,
+        seasonOption,
+        activeAdvancedFilters,
+      }),
       opts: {
         pagesize,
         offset,
@@ -335,15 +431,8 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     [debouncedFilterKey]
   );
 
-  const { opts: debouncedOptions } = debouncedSearchRequest;
-  const usesWatchlist =
-    debouncedOptions.sortBy === RECOMMENDED_SORT ||
-    debouncedOptions.hideWatched.length > 0 ||
-    debouncedOptions.includeWatched.length > 0;
   const resource = useQuery<SearchResponse>({
-    queryKey: usesWatchlist
-      ? ['watchlist', 'search', debouncedFilterKey]
-      : ['search', debouncedFilterKey],
+    queryKey: animeSearchQueryKey(debouncedFilterKey, debouncedSearchRequest.opts),
     enabled: !loading,
     queryFn: ({ signal }) => {
       const { filters: f, opts } = debouncedSearchRequest;
@@ -506,51 +595,17 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
             />
           </FilterSection>
 
-          {showAdvanced && user && !!watchlistTags?.length && (
-            <FilterSection label="List">
-              <p className="mb-2 text-xs text-muted-foreground">
-                {watchlistMode === 'hide'
-                  ? 'Select tags below to hide those titles. With no tags selected, all titles remain visible.'
-                  : 'Select tags below to show only those titles. With no tags selected, all titles remain visible.'}
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <SegmentedControl
-                  value={watchlistMode}
-                  options={[
-                    { value: 'hide' as const, label: 'Hide selected tags' },
-                    { value: 'show' as const, label: 'Show only selected tags' },
-                  ]}
-                  onChange={(val) => {
-                    if (val !== watchlistMode) trackDiscoveryEvent('discovery.list_filter_changed');
-                    setWatchlistMode(val);
-                    resetPage();
-                  }}
-                />
-                {watchlistTags.map((tag) => {
-                  const active = watchTags.includes(tag.tag);
-                  const color = resolveTagColor(tag.tag, tag.color);
-                  return (
-                    <button
-                      key={tag.tag}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        toggleHideWatched(tag.tag);
-                        trackDiscoveryEvent('discovery.list_filter_changed');
-                      }}
-                      className="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
-                      style={{
-                        borderColor: active ? color : toRgba(color, 0.25),
-                        backgroundColor: active ? toRgba(color, 0.15) : 'transparent',
-                        color: active ? color : toRgba(color, 0.7),
-                      }}
-                    >
-                      {tag.tag}
-                    </button>
-                  );
-                })}
-              </div>
-            </FilterSection>
+          {showAdvanced && (
+            <AnimeWatchlistFilters
+              tags={watchlistTags}
+              selectedTags={watchTags}
+              mode={watchlistMode}
+              onToggleTag={toggleHideWatched}
+              onModeChange={(mode) => {
+                setWatchlistMode(mode);
+                resetPage();
+              }}
+            />
           )}
         </div>
 
@@ -650,6 +705,14 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
           </div>
         )}
       </DiscoverPanel>
+
+      {sort.value === RECOMMENDED_SORT && (
+        <p className="text-sm text-muted-foreground">
+          Recommended ranks matches to genres and themes in your watchlist first. Watching and Done
+          add weight. Delaying and Dropped lower it. Titles with no taste match fall back to public
+          score.
+        </p>
+      )}
 
       <div className="flex min-h-5 flex-wrap items-center gap-3">
         <AnimeCatalogCount totalFiltered={data?.totalFiltered} />

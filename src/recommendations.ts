@@ -6,6 +6,12 @@ interface TasteSignal {
   weight: number;
 }
 
+interface TasteMatch {
+  label: string;
+  reason: string;
+  weight: number;
+}
+
 export interface TasteProfile {
   favoriteGenres: TasteSignal[];
   favoriteThemes: TasteSignal[];
@@ -102,7 +108,7 @@ export function sortSearchByTaste(
     catalog,
     watchlist
   );
-  return filtered
+  const ranked = filtered
     .map((anime) => ({
       anime,
       exactTitle: Boolean(
@@ -121,6 +127,16 @@ export function sortSearchByTaste(
         (b.anime.score ?? 0) - (a.anime.score ?? 0) ||
         a.anime.mal_id - b.anime.mal_id
     );
+
+  function explainMatch(anime: AnimeItem, points: number): string[] | undefined {
+    if (points <= 0) return undefined;
+    const matches: TasteMatch[] = [];
+    scoreAnimeTaste(anime, genreWeights, themeWeights, typeWeights, matches);
+    matches.sort((a, b) => b.weight - a.weight);
+    return [...new Set(matches.map(({ label }) => label))].slice(0, 2);
+  }
+
+  return { ranked, explainMatch };
 }
 
 function rankRecommendations(
@@ -174,8 +190,8 @@ function scoreAnime(
   themeWeights: Map<string, number>,
   typeWeights: Map<string, number>
 ): TasteRecommendation {
-  const reasons: string[] = [];
-  const tasteScore = scoreAnimeTaste(anime, genreWeights, themeWeights, typeWeights, reasons);
+  const matches: TasteMatch[] = [];
+  const tasteScore = scoreAnimeTaste(anime, genreWeights, themeWeights, typeWeights, matches);
 
   return {
     mal_id: anime.mal_id,
@@ -189,7 +205,7 @@ function scoreAnime(
     genres: Object.keys(anime.genres),
     themes: Object.keys(anime.themes),
     tasteScore,
-    reasons: Array.from(new Set(reasons)).slice(0, 4),
+    reasons: [...new Set(matches.map(({ reason }) => reason))].slice(0, 4),
   };
 }
 
@@ -199,15 +215,16 @@ function scoreWeightedKeys(
   positiveMultiplier: number,
   negativeMultiplier: number,
   reasonPrefix: string,
-  reasons?: string[]
+  matches?: TasteMatch[]
 ): number {
   let score = 0;
   for (const key in map) {
     if (!Object.hasOwn(map, key)) continue;
     const weight = weights.get(key) ?? 0;
     if (weight > 0) {
-      score += weight * positiveMultiplier;
-      reasons?.push(`${reasonPrefix} ${key}`);
+      const contribution = weight * positiveMultiplier;
+      score += contribution;
+      matches?.push({ label: key, reason: `${reasonPrefix} ${key}`, weight: contribution });
     } else if (weight < 0) {
       score += weight * negativeMultiplier;
     }
@@ -220,11 +237,11 @@ function scoreAnimeTaste(
   genreWeights: Map<string, number>,
   themeWeights: Map<string, number>,
   typeWeights: Map<string, number>,
-  reasons?: string[]
+  matches?: TasteMatch[]
 ): number {
   let tasteScore = 0;
-  tasteScore += scoreWeightedKeys(anime.genres, genreWeights, 2, 1, 'matches', reasons);
-  tasteScore += scoreWeightedKeys(anime.themes, themeWeights, 1.4, 0.7, 'shares', reasons);
+  tasteScore += scoreWeightedKeys(anime.genres, genreWeights, 2, 1, 'matches', matches);
+  tasteScore += scoreWeightedKeys(anime.themes, themeWeights, 1.4, 0.7, 'shares', matches);
 
   if (tasteScore <= 0) return 0;
 

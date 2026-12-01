@@ -16,12 +16,12 @@ const baselines = {
   complexity: {
     violations: 11,
     maxCcn: 41,
-    maxLength: 510,
+    maxLength: 480,
     maxParams: 8,
   },
   duplication: {
-    clones: 39,
-    duplicatedLines: 648,
+    clones: 37,
+    duplicatedLines: 566,
   },
   unused: {
     files: 0,

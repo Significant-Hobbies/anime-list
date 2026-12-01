@@ -30,6 +30,9 @@ async function serveSearch(page: Page, tags: string[] = []) {
               score: 8,
               year: 2024,
               members: 120000,
+              ...(request.sortBy === 'recommended'
+                ? { recommendationMatches: ['Drama', 'Strategy'] }
+                : {}),
             },
           ],
         },
@@ -114,6 +117,10 @@ test('signed-in anime search combines recommendation order with filters and pagi
   const sort = page.getByRole('combobox', { name: 'Sort', exact: true });
   await expect(sort).toHaveText('Recommended for you');
   await expect(page.getByRole('heading', { name: 'Result 1 (recommended)' })).toBeVisible();
+  await expect(page.getByText('Matches your taste: Drama, Strategy')).toBeVisible();
+  await expect(
+    page.getByText(/Titles with no taste match fall back to public score/)
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Drama', exact: true }).click();
   await expect
     .poll(() => searches.at(-1)?.filters)
@@ -130,6 +137,7 @@ test('signed-in anime search combines recommendation order with filters and pagi
   await sort.click();
   await page.getByRole('option', { name: 'Score', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Result 1 (score)' })).toBeVisible();
+  await expect(page.getByText('Matches your taste: Drama, Strategy')).toHaveCount(0);
   await page.reload();
   await expect(sort).toHaveText('Score');
   await sort.click();
