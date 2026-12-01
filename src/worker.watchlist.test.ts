@@ -522,7 +522,10 @@ describe('watchlist handlers', () => {
     const first = await search(alice);
     expect(first.status).toBe(200);
     expect(first.headers.get('cache-control')).toContain('no-store');
-    expect(await first.json()).toMatchObject({ totalFiltered: 3, filteredList: [{ id: 4 }] });
+    expect(await first.json()).toMatchObject({
+      totalFiltered: 3,
+      filteredList: [{ id: 4, recommendationMatches: ['Drama'] }],
+    });
     expect(await (await search(alice, 1)).json()).toMatchObject({
       totalFiltered: 3,
       filteredList: [{ id: 3 }],
@@ -535,10 +538,12 @@ describe('watchlist handlers', () => {
       totalFiltered: 3,
       filteredList: [],
     });
-    expect(await (await search(bob)).json()).toMatchObject({
+    const publicOrder = await (await search(bob)).json();
+    expect(publicOrder).toMatchObject({
       totalFiltered: 3,
       filteredList: [{ id: 2, points: 0 }],
     });
+    expect(publicOrder.filteredList[0]).not.toHaveProperty('recommendationMatches');
     expect(
       await (await search(alice, 0, { filters: [], includeWatched: ['Completed'] })).json()
     ).toMatchObject({

@@ -10,10 +10,12 @@ const anime = JSON.parse(
 const manga = JSON.parse(
   readFileSync(new URL('../cleaned_manga_data.json', import.meta.url), 'utf8')
 );
-const animeRows = Object.values(anime) as { members: number }[];
+const animeRows = Object.values(anime) as { members: number; score: number; year: number }[];
 const animeTotal = animeRows.length;
 const mangaTotal = Object.values(manga).length;
-const popularTotal = animeRows.filter((row) => row.members >= 100_000).length;
+const defaultAnimeRows = animeRows.filter((row) => row.score >= 7 && row.year >= 2020);
+const popularTotal = defaultAnimeRows.filter((row) => row.members >= 100_000).length;
+const qualityTotal = defaultAnimeRows.length;
 
 if (!localRun)
   throw new Error('Requires an explicitly selected local app and retained local D1 catalog');
@@ -26,8 +28,13 @@ for (const width of [390, 768, 1440]) {
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());
       if (['localhost', '127.0.0.1'].includes(url.hostname)) {
-        // Forward to real local D1; permit the explicitly selected local UI origin.
-        if (url.port === '8787') {
+        // Vite Preview proxies same-origin /api to production by default.
+        // Both it and direct local API requests must use the seeded local Worker.
+        const workerUrl =
+          url.origin === origin && url.pathname.startsWith('/api/')
+            ? new URL(url.pathname + url.search, 'http://localhost:8787')
+            : url;
+        if (workerUrl.port === '8787') {
           if (route.request().method() === 'OPTIONS') {
             return route.fulfill({
               status: 204,
@@ -39,7 +46,7 @@ for (const width of [390, 768, 1440]) {
               },
             });
           }
-          const response = await route.fetch();
+          const response = await route.fetch({ url: workerUrl.href });
           return route.fulfill({
             response,
             headers: {
@@ -76,7 +83,7 @@ for (const width of [390, 768, 1440]) {
     await expect(chip).toHaveCount(0);
     await expect(
       page.getByText(
-        `${animeTotal.toLocaleString()} matching anime titles · ${animeTotal.toLocaleString()} anime in the unfiltered catalog`,
+        `${qualityTotal.toLocaleString()} matching anime titles · ${animeTotal.toLocaleString()} anime in the unfiltered catalog`,
         { exact: true }
       )
     ).toBeVisible();
@@ -84,7 +91,7 @@ for (const width of [390, 768, 1440]) {
     await expect(chip).toHaveCount(0);
     await expect(
       page.getByText(
-        `${animeTotal.toLocaleString()} matching anime titles · ${animeTotal.toLocaleString()} anime in the unfiltered catalog`,
+        `${qualityTotal.toLocaleString()} matching anime titles · ${animeTotal.toLocaleString()} anime in the unfiltered catalog`,
         { exact: true }
       )
     ).toBeVisible();

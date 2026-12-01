@@ -167,6 +167,8 @@ describe('public source readability', () => {
     expect(payload.hideWatched).toEqual([]);
     expect(payload.filters).toEqual([
       { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 100000 },
+      { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
+      { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 },
     ]);
   });
 

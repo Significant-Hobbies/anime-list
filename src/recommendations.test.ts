@@ -1,4 +1,4 @@
-import { buildTasteRecommendations } from './recommendations';
+import { buildTasteRecommendations, sortSearchByTaste } from './recommendations';
 import type { AnimeItem } from './types/anime';
 import type { WatchlistData } from './types/watchlist';
 
@@ -107,4 +107,36 @@ describe('buildTasteRecommendations', () => {
 
     expect(result.recommendations.map((item) => item.mal_id)).toEqual([4, 3, 5]);
   });
+});
+
+it('explains the strongest positive signals for ranked unseen anime', () => {
+  const catalog = [
+    anime(1, 'Favorite drama', ['Drama'], ['Strategy']),
+    anime(2, 'Favorite action', ['Action'], ['Strategy']),
+    anime(3, 'Dropped comedy', ['Comedy']),
+    anime(4, 'Strong match', ['Action', 'Drama', 'Comedy'], ['Strategy']),
+    anime(5, 'No match', ['Fantasy']),
+  ];
+  const { ranked, explainMatch } = sortSearchByTaste(
+    catalog,
+    catalog,
+    {
+      user: { id: 'u1', name: 'User' },
+      anime: {
+        '1': { id: '1', status: 'Watching' },
+        '2': { id: '2', status: 'Done' },
+        '3': { id: '3', status: 'Dropped' },
+      },
+    },
+    new Set()
+  );
+
+  expect(ranked[0].anime.mal_id).toBe(4);
+  expect(ranked.map(({ anime, points }) => explainMatch(anime, points))).toEqual([
+    ['Strategy', 'Drama'],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
 });

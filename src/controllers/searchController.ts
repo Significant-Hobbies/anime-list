@@ -21,6 +21,7 @@ const toSearchAnime = (anime: {
   mal_id: number;
   score?: number;
   points?: number;
+  recommendationMatches?: string[];
   title: string;
   title_english?: string;
   url: string;
@@ -37,6 +38,7 @@ const toSearchAnime = (anime: {
   id: anime.mal_id,
   score: anime.score,
   points: anime.points,
+  recommendationMatches: anime.recommendationMatches,
   name: anime.title,
   title_english: anime.title_english,
   link: anime.url,
@@ -140,11 +142,11 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
   }
 
   if (sortBy === 'recommended') {
-    const ranked = sortSearchByTaste(catalog, filtered, watchlist, exactTitles);
+    const { ranked, explainMatch } = sortSearchByTaste(catalog, filtered, watchlist, exactTitles);
     return {
       totalFiltered: ranked.length,
       filteredList: takePage(ranked, pagesize, offset).map(({ anime, points }) =>
-        toSearchAnime({ ...anime, points })
+        toSearchAnime({ ...anime, points, recommendationMatches: explainMatch(anime, points) })
       ),
       cachePath: 'memory',
     };

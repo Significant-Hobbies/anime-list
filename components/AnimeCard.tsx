@@ -210,6 +210,11 @@ export default function AnimeCard({
               {memberLabel && <span>{memberLabel}</span>}
             </p>
           </div>
+          {!!anime.recommendationMatches?.length && (
+            <p className="text-xs text-primary">
+              Matches your taste: {anime.recommendationMatches.join(', ')}
+            </p>
+          )}
         </div>
         <a
           href={anime.link}
