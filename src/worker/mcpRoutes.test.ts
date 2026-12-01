@@ -62,6 +62,7 @@ describe('handleMcpRequest', () => {
         'list_manga_watchlist',
         'list_watchlist_tags',
         'get_watchlist_enriched',
+        'get_schedule_timeline',
       ])
     );
     expect(new Set(names).size).toBe(names.length);

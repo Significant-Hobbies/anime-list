@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -177,6 +179,67 @@ describe('scoped MCP tracking journey', () => {
     ).structuredContent;
     expect(publicResult.results.length).toBeGreaterThan(0);
   });
+});
+
+it('pages through the same viewing plan shown on the site and isolates connected owners', async () => {
+  sqlite.exec(`
+    UPDATE anime_data SET episodes = 8 WHERE mal_id = 1;
+    UPDATE anime_data SET episodes = 2 WHERE mal_id = 2;
+    UPDATE anime_data SET episodes = 5 WHERE mal_id = 3;
+    INSERT INTO anime_schedule (user_id, mal_id, episodes_per_day, episodes_watched, sort_order)
+    VALUES ('a', '1', 3, 1, 0), ('a', '2', 2, 0, 1), ('b', '3', 2, 0, 0);
+  `);
+  const site = await worker.fetch(
+    new Request('https://fixture.invalid/api/schedule/timeline', {
+      headers: { Authorization: 'Bearer ' + reader },
+    }),
+    env,
+    ctx
+  );
+  expect(site.status).toBe(200);
+  const plan = await site.json();
+
+  const client = new Client({ name: 'viewing-plan-fixture', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL('https://fixture.invalid/api/mcp'), {
+    requestInit: { headers: { Authorization: 'Bearer ' + reader } },
+    fetch: async (request, init) => worker.fetch(new Request(request, init), env, ctx),
+  });
+  try {
+    await client.connect(transport);
+    await client.listTools();
+    const first = await client.callTool({ name: 'get_schedule_timeline', arguments: { limit: 2 } });
+    const secondPage = await client.callTool({
+      name: 'get_schedule_timeline',
+      arguments: { limit: 2, offset: 2 },
+    });
+    expect(first.isError).not.toBe(true);
+    expect(secondPage.isError).not.toBe(true);
+    expect(first.structuredContent).toMatchObject({
+      nextOffset: 2,
+      timeline: plan.timeline.slice(0, 2),
+      stats: plan.stats,
+    });
+    expect(first.structuredContent?.stats).toMatchObject({ total_episodes: 9, total_days: 4 });
+    expect(secondPage.structuredContent).toMatchObject({
+      nextOffset: null,
+      timeline: plan.timeline.slice(2),
+    });
+    expect(secondPage.structuredContent?.timeline).toMatchObject([
+      { day: 2, entries: [{ mal_id: '1', episode_range: [8, 8], is_final_day: true }] },
+      { day: 3, entries: [{ mal_id: '2', episode_range: [1, 2], is_final_day: true }] },
+    ]);
+  } finally {
+    await client.close();
+  }
+  expect(
+    (await call('get_schedule_timeline', { offset: 4 }, reader)).structuredContent
+  ).toMatchObject({ timeline: [], nextOffset: null });
+  expect(
+    (await call('get_schedule_timeline', { limit: 1 }, second)).structuredContent
+  ).toMatchObject({ timeline: [{ entries: [{ mal_id: '3' }] }], nextOffset: 1 });
+  expect((await call('get_schedule_timeline', {}, '')).structuredContent.error.code).toBe(
+    'unauthorized'
+  );
 });
 
 it('imports historical completions through the website without inventing or overwriting dates', async () => {

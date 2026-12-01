@@ -27,9 +27,15 @@ export interface TimelineDay {
   entries: TimelineEntry[];
 }
 
+export interface TimelineWindow {
+  offset: number;
+  limit: number;
+}
+
 export function computeTimeline(
   items: EnrichedScheduleItem[],
-  startDate: Date = new Date()
+  startDate: Date = new Date(),
+  window?: TimelineWindow
 ): {
   timeline: TimelineDay[];
   stats: {
@@ -49,17 +55,20 @@ export function computeTimeline(
     if (totalEps === 0) continue;
     totalEpisodes += totalEps;
     const epd = item.episodes_per_day;
-    const days = Math.ceil(totalEps / epd);
+    const days = Math.max(0, Math.ceil(totalEps / epd));
 
-    for (let d = 0; d < days; d++) {
+    const firstDay = window ? Math.max(0, window.offset - currentDay) : 0;
+    const endDay = window ? Math.min(days, window.offset - currentDay + window.limit) : days;
+    for (let d = firstDay; d < endDay; d++) {
       const episodesThisDay = Math.min(epd, totalEps - d * epd);
       const startEp = watched + d * epd + 1;
       const endEp = startEp + episodesThisDay - 1;
       const date = new Date(startDate);
-      date.setDate(date.getDate() + currentDay);
+      const day = currentDay + d;
+      date.setDate(date.getDate() + day);
 
       timeline.push({
-        day: currentDay,
+        day,
         date: date.toISOString().split('T')[0],
         entries: [
           {
@@ -72,8 +81,8 @@ export function computeTimeline(
           },
         ],
       });
-      currentDay++;
     }
+    currentDay += days;
   }
 
   const startDateStr = startDate.toISOString().split('T')[0];
