@@ -29,7 +29,12 @@ export function RouteProgress() {
 
   if (!isLoading) return null;
 
-  return <div className="fixed inset-x-0 top-14 z-[60] h-0.5 bg-primary/40" aria-hidden="true" />;
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-0 top-full h-0.5 bg-primary/40"
+      aria-hidden
+    />
+  );
 }
 
 export function RefreshIndicator({
