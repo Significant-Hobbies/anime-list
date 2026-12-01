@@ -1,7 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function serveSearch(page: Page) {
-  const searches: { sortBy: string; offset: number; filters: unknown[] }[] = [];
+async function serveSearch(page: Page, tags: string[] = []) {
+  const searches: {
+    sortBy: string;
+    offset: number;
+    filters: unknown[];
+    hideWatched: string[];
+    includeWatched: string[];
+  }[] = [];
   let added = false;
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -30,12 +36,69 @@ async function serveSearch(page: Page) {
       });
     }
     if (path === '/api/catalog/counts') return route.fulfill({ json: { anime: 100, manga: 100 } });
-    if (path === '/api/watchlist/tags') return route.fulfill({ json: { tags: [] } });
+    if (path === '/api/watchlist/tags')
+      return route.fulfill({
+        json: { tags: tags.map((tag) => ({ id: tag, tag, count: 1, color: '#34d399' })) },
+      });
     if (path === '/api/watchlist') return route.fulfill({ json: { anime: {} } });
     return route.fulfill({ json: {} });
   });
   return searches;
 }
+
+test('search defaults apply across signed-in sorts and Clear all survives reload', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'mal_profile',
+      JSON.stringify({ id: 'reader', name: 'Reader', email: 'reader@example.com' })
+    )
+  );
+  const searches = await serveSearch(page, ['Done', 'Deferred', 'Dropped', 'Watching']);
+  await page.goto('/search');
+  const score = { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 };
+  const year = { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 };
+  const hideWatched = ['Done', 'Deferred', 'Dropped'];
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      sortBy: 'recommended',
+      filters: expect.arrayContaining([score, year]),
+      hideWatched,
+    });
+  await expect(page.getByRole('button', { name: 'Remove Score ≥ 7' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Year ≥ 2020' })).toBeVisible();
+
+  await page.getByRole('combobox', { name: 'Sort', exact: true }).click();
+  await page.getByRole('option', { name: 'Score', exact: true }).click();
+  await expect.poll(() => searches.at(-1)).toMatchObject({ sortBy: 'score', hideWatched });
+  await page.getByRole('button', { name: 'Remove Hide Done' }).click();
+  await expect.poll(() => searches.at(-1)?.hideWatched).toEqual(['Deferred', 'Dropped']);
+
+  await page.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await expect.poll(() => searches.at(-1)).toMatchObject({ filters: [], hideWatched: [] });
+  const beforeReload = searches.length;
+  await page.reload();
+  await expect.poll(() => searches.length).toBeGreaterThan(beforeReload);
+  expect(searches.at(-1)).toMatchObject({ filters: [], hideWatched: [] });
+});
+
+test('an explicit older season supersedes the default minimum year', async ({ page }) => {
+  const searches = await serveSearch(page);
+  await page.goto('/search?season=spring-2019');
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      filters: [
+        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 100000 },
+        { field: 'season', action: 'EQUALS', value: 'spring' },
+        { field: 'year', action: 'EQUALS', value: 2019 },
+        { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
+      ],
+      hideWatched: [],
+    });
+});
 
 test('signed-in anime search combines recommendation order with filters and pagination', async ({
   page,

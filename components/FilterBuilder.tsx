@@ -23,7 +23,13 @@ import {
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { trackCoreAction, trackDiscoveryEvent } from '@/lib/analytics';
-import { DEFAULT_ANIME_MIN_MEMBERS, DEFAULT_ANIME_PAGE_SIZE } from '@/lib/animeSearchDefaults';
+import {
+  DEFAULT_ANIME_ADVANCED_FILTERS,
+  DEFAULT_ANIME_MIN_MEMBERS,
+  DEFAULT_ANIME_PAGE_SIZE,
+  DEFAULT_ANIME_SCORE_FILTER,
+  defaultAnimeHiddenTags,
+} from '@/lib/animeSearchDefaults';
 import { DEFAULT_FIELD_OPTIONS, DEFAULT_FILTER_ACTIONS, filtersParser } from '@/lib/filterMetadata';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { catalogErrorMessage } from '@/lib/apiErrors';
@@ -51,11 +57,7 @@ import {
 import { resolveTagColor, toRgba } from '@/lib/watchStatus';
 import { RefreshIndicator, Skeleton } from './ui/loading-state';
 
-const DEFAULT_FILTER: SearchFilter = {
-  field: 'score',
-  action: 'GREATER_THAN_OR_EQUALS',
-  value: 7,
-};
+const SEASON_DEFAULT_FILTERS = [DEFAULT_ANIME_SCORE_FILTER];
 const RELEVANCE_SORT_VALUE = 'relevance';
 const SEARCH_QUERY_DEBOUNCE_MS = 150;
 const SINGLE_VALUE_OPTION_FIELDS = new Set(['type', 'season']);
@@ -171,9 +173,9 @@ type FilterBuilderProps = {
 };
 
 export default function FilterBuilder({ initialSearchData, initialSearchKey }: FilterBuilderProps) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const { entries, track } = useRequestActivity();
-  const [filters, setFilters] = useQueryState('af', filtersParser.withDefault([]));
+  const [customFilters, setFilters] = useQueryState('af', filtersParser);
   const [searchText, setSearchText] = useQueryState('q', parseAsString.withDefault(''));
   const { sort, sortOptions, setSortBy } = useAnimeSearchSort(!!user);
   const [selectedSeason, setSelectedSeason] = useQueryState(
@@ -192,10 +194,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     'genres',
     parseAsArrayOf(parseAsString).withDefault([])
   );
-  const [hideWatched, setHideWatched] = useQueryState(
-    'wt',
-    parseAsArrayOf(parseAsString).withDefault([])
-  );
+  const [selectedWatchTags, setWatchTags] = useQueryState('wt', parseAsArrayOf(parseAsString));
   const [watchlistMode, setWatchlistMode] = useQueryState(
     'wm',
     parseAsStringLiteral(['hide', 'show'] as const).withDefault('hide')
@@ -206,6 +205,9 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   );
   const [currentPage, setCurrentPage] = useQueryState('page', parseAsInteger.withDefault(1));
 
+  const seasonOption = SEASON_OPTIONS.find((option) => option.value === selectedSeason);
+  const filters =
+    customFilters ?? (seasonOption ? SEASON_DEFAULT_FILTERS : DEFAULT_ANIME_ADVANCED_FILTERS);
   const normalizedFilters = useMemo(() => filters.map(normalizeFilter), [filters]);
   const activeAdvancedFilters = useMemo(
     () => normalizedFilters.filter(isFilterValuePresent),
@@ -231,7 +233,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
   // Open whenever any custom filter row exists (even one with an empty value),
   // so reloading a URL with in-progress rows doesn't hide them.
-  const [showAdvanced, setShowAdvanced] = useState(() => filters.length > 0);
+  const [showAdvanced, setShowAdvanced] = useState(() => !!customFilters?.length);
   const resetPage = () => {
     if (currentPage !== 1) setCurrentPage(1);
   };
@@ -254,7 +256,14 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     enabled: !!user,
   });
 
-  const watchlistTags = watchlistTagsData?.tags ?? [];
+  const watchlistTags = watchlistTagsData?.tags;
+  const watchTags = useMemo(() => {
+    if (!user) return [];
+    return (
+      selectedWatchTags ??
+      (watchlistMode === 'hide' ? defaultAnimeHiddenTags(watchlistTags ?? []) : [])
+    );
+  }, [selectedWatchTags, user, watchlistMode, watchlistTags]);
   const offset = (currentPage - 1) * pagesize;
 
   const buildSearchOpts = useCallback(() => {
@@ -284,7 +293,6 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
       });
     }
 
-    const seasonOption = SEASON_OPTIONS.find((option) => option.value === selectedSeason);
     if (seasonOption) {
       allFilters.push(
         { field: 'season', action: 'EQUALS', value: seasonOption.season },
@@ -301,8 +309,8 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
         offset,
         sortBy: sort.value === RELEVANCE_SORT_VALUE ? undefined : sort.value,
         airing,
-        hideWatched: watchlistMode === 'hide' ? hideWatched : [],
-        includeWatched: watchlistMode === 'show' ? hideWatched : [],
+        hideWatched: watchlistMode === 'hide' ? watchTags : [],
+        includeWatched: watchlistMode === 'show' ? watchTags : [],
       },
     };
   }, [
@@ -312,9 +320,9 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     sort,
     airing,
     selectedGenres,
-    selectedSeason,
+    seasonOption,
     searchText,
-    hideWatched,
+    watchTags,
     watchlistMode,
     minMembers,
   ]);
@@ -327,11 +335,16 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     [debouncedFilterKey]
   );
 
+  const { opts: debouncedOptions } = debouncedSearchRequest;
+  const usesWatchlist =
+    debouncedOptions.sortBy === RECOMMENDED_SORT ||
+    debouncedOptions.hideWatched.length > 0 ||
+    debouncedOptions.includeWatched.length > 0;
   const resource = useQuery<SearchResponse>({
-    queryKey:
-      debouncedSearchRequest.opts.sortBy === RECOMMENDED_SORT
-        ? ['watchlist', 'search', debouncedFilterKey]
-        : ['search', debouncedFilterKey],
+    queryKey: usesWatchlist
+      ? ['watchlist', 'search', debouncedFilterKey]
+      : ['search', debouncedFilterKey],
+    enabled: !loading,
     queryFn: ({ signal }) => {
       const { filters: f, opts } = debouncedSearchRequest;
       return track('POST /api/search', () => searchAnime(f, opts, signal));
@@ -349,24 +362,27 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   };
 
   const toggleHideWatched = (status: string) => {
-    setHideWatched((prev) =>
-      prev.includes(status) ? prev.filter((s) => s !== status) : [...prev, status]
-    );
+    setWatchTags((prev) => {
+      const tags = prev ?? watchTags;
+      return tags.includes(status) ? tags.filter((tag) => tag !== status) : [...tags, status];
+    });
     resetPage();
   };
 
   const updateFilter = (index: number, filter: SearchFilter) => {
-    setFilters((prev) => prev.map((f, i) => (i === index ? normalizeFilter(filter) : f)));
+    setFilters((prev) =>
+      (prev ?? filters).map((f, i) => (i === index ? normalizeFilter(filter) : f))
+    );
     resetPage();
   };
 
   const removeFilter = (index: number) => {
-    setFilters((prev) => prev.filter((_, i) => i !== index));
+    setFilters((prev) => (prev ?? filters).filter((_, i) => i !== index));
     resetPage();
   };
 
   const addFilter = () => {
-    setFilters((prev) => [...prev, { ...DEFAULT_FILTER }]);
+    setFilters((prev) => [...(prev ?? filters), { ...DEFAULT_ANIME_SCORE_FILTER }]);
     setShowAdvanced(true);
     resetPage();
   };
@@ -381,7 +397,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     setSelectedSeason('any');
     setMinMembers(0);
     setAiring('any');
-    setHideWatched([]);
+    setWatchTags([]);
     setWatchlistMode('hide');
     setPagesize(DEFAULT_ANIME_PAGE_SIZE);
     setShowAdvanced(false);
@@ -417,7 +433,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     airing !== 'any' ||
     minMembers > 0 ||
     activeAdvancedFilters.length > 0 ||
-    hideWatched.length > 0;
+    watchTags.length > 0;
 
   const totalFiltered = data?.totalFiltered || 0;
   const totalPages = totalFiltered > 0 ? Math.ceil(totalFiltered / pagesize) : 0;
@@ -490,7 +506,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
             />
           </FilterSection>
 
-          {showAdvanced && user && watchlistTags.length > 0 && (
+          {showAdvanced && user && !!watchlistTags?.length && (
             <FilterSection label="List">
               <p className="mb-2 text-xs text-muted-foreground">
                 {watchlistMode === 'hide'
@@ -511,7 +527,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
                   }}
                 />
                 {watchlistTags.map((tag) => {
-                  const active = hideWatched.includes(tag.tag);
+                  const active = watchTags.includes(tag.tag);
                   const color = resolveTagColor(tag.tag, tag.color);
                   return (
                     <button
@@ -614,14 +630,17 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
                 }}
               />
             )}
-            {activeAdvancedFilters.map((filter, i) => (
-              <ActiveFilterChip
-                key={`${filter.field}-${i}`}
-                label={formatFilterChip(filter)}
-                onRemove={() => removeFilter(i)}
-              />
-            ))}
-            {hideWatched.map((tag) => (
+            {normalizedFilters.map(
+              (filter, i) =>
+                isFilterValuePresent(filter) && (
+                  <ActiveFilterChip
+                    key={`${filter.field}-${i}`}
+                    label={formatFilterChip(filter)}
+                    onRemove={() => removeFilter(i)}
+                  />
+                )
+            )}
+            {watchTags.map((tag) => (
               <ActiveFilterChip
                 key={tag}
                 label={`${watchlistMode === 'hide' ? 'Hide' : 'Only'} ${tag}`}

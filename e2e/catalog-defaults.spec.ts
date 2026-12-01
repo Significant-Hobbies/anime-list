@@ -10,10 +10,12 @@ const anime = JSON.parse(
 const manga = JSON.parse(
   readFileSync(new URL('../cleaned_manga_data.json', import.meta.url), 'utf8')
 );
-const animeRows = Object.values(anime) as { members: number }[];
+const animeRows = Object.values(anime) as { members: number; score: number; year: number }[];
 const animeTotal = animeRows.length;
 const mangaTotal = Object.values(manga).length;
-const popularTotal = animeRows.filter((row) => row.members >= 100_000).length;
+const defaultAnimeRows = animeRows.filter((row) => row.score >= 7 && row.year >= 2020);
+const popularTotal = defaultAnimeRows.filter((row) => row.members >= 100_000).length;
+const qualityTotal = defaultAnimeRows.length;
 
 if (!localRun)
   throw new Error('Requires an explicitly selected local app and retained local D1 catalog');
@@ -76,7 +78,7 @@ for (const width of [390, 768, 1440]) {
     await expect(chip).toHaveCount(0);
     await expect(
       page.getByText(
-        `${animeTotal.toLocaleString()} matching anime titles · ${animeTotal.toLocaleString()} anime in the unfiltered catalog`,
+        `${qualityTotal.toLocaleString()} matching anime titles · ${animeTotal.toLocaleString()} anime in the unfiltered catalog`,
         { exact: true }
       )
     ).toBeVisible();
@@ -84,7 +86,7 @@ for (const width of [390, 768, 1440]) {
     await expect(chip).toHaveCount(0);
     await expect(
       page.getByText(
-        `${animeTotal.toLocaleString()} matching anime titles · ${animeTotal.toLocaleString()} anime in the unfiltered catalog`,
+        `${qualityTotal.toLocaleString()} matching anime titles · ${animeTotal.toLocaleString()} anime in the unfiltered catalog`,
         { exact: true }
       )
     ).toBeVisible();
