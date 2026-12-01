@@ -187,7 +187,8 @@ it('pages through the same viewing plan shown on the site and isolates connected
     UPDATE anime_data SET episodes = 2 WHERE mal_id = 2;
     UPDATE anime_data SET episodes = 5 WHERE mal_id = 3;
     INSERT INTO anime_schedule (user_id, mal_id, episodes_per_day, episodes_watched, sort_order)
-    VALUES ('a', '1', 3, 1, 0), ('a', '2', 2, 0, 1), ('b', '3', 2, 0, 0);
+    VALUES ('a', '1', 3, 1, 0), ('a', '2', 2, 0, 1), ('a', '4', 2, 0, 2),
+           ('b', '3', 2, 0, 0);
   `);
   const site = await worker.fetch(
     new Request('https://fixture.invalid/api/schedule/timeline', {
@@ -207,6 +208,22 @@ it('pages through the same viewing plan shown on the site and isolates connected
   try {
     await client.connect(transport);
     await client.listTools();
+    const items = await client.callTool({ name: 'get_schedule_items', arguments: { limit: 2 } });
+    expect(items.isError).not.toBe(true);
+    expect(items.structuredContent).toMatchObject({
+      items: [{ mal_id: '1', episodes_per_day: 3, episodes_watched: 1 }, { mal_id: '2' }],
+      total: 3,
+      nextOffset: 2,
+    });
+    const unknownLength = await client.callTool({
+      name: 'get_schedule_items',
+      arguments: { offset: 2 },
+    });
+    expect(unknownLength.structuredContent).toMatchObject({
+      items: [{ mal_id: '4' }],
+      total: 3,
+      nextOffset: null,
+    });
     const first = await client.callTool({ name: 'get_schedule_timeline', arguments: { limit: 2 } });
     const secondPage = await client.callTool({
       name: 'get_schedule_timeline',
@@ -237,9 +254,13 @@ it('pages through the same viewing plan shown on the site and isolates connected
   expect(
     (await call('get_schedule_timeline', { limit: 1 }, second)).structuredContent
   ).toMatchObject({ timeline: [{ entries: [{ mal_id: '3' }] }], nextOffset: 1 });
-  expect((await call('get_schedule_timeline', {}, '')).structuredContent.error.code).toBe(
-    'unauthorized'
-  );
+  expect((await call('get_schedule_items', {}, second)).structuredContent).toMatchObject({
+    items: [{ mal_id: '3' }],
+    total: 1,
+  });
+  for (const tool of ['get_schedule_items', 'get_schedule_timeline']) {
+    expect((await call(tool, {}, '')).structuredContent.error.code).toBe('unauthorized');
+  }
 });
 
 it('imports historical completions through the website without inventing or overwriting dates', async () => {
