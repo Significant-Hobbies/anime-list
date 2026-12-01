@@ -28,8 +28,13 @@ for (const width of [390, 768, 1440]) {
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());
       if (['localhost', '127.0.0.1'].includes(url.hostname)) {
-        // Forward to real local D1; permit the explicitly selected local UI origin.
-        if (url.port === '8787') {
+        // Vite Preview proxies same-origin /api to production by default.
+        // Both it and direct local API requests must use the seeded local Worker.
+        const workerUrl =
+          url.origin === origin && url.pathname.startsWith('/api/')
+            ? new URL(url.pathname + url.search, 'http://localhost:8787')
+            : url;
+        if (workerUrl.port === '8787') {
           if (route.request().method() === 'OPTIONS') {
             return route.fulfill({
               status: 204,
@@ -41,7 +46,7 @@ for (const width of [390, 768, 1440]) {
               },
             });
           }
-          const response = await route.fetch();
+          const response = await route.fetch({ url: workerUrl.href });
           return route.fulfill({
             response,
             headers: {
