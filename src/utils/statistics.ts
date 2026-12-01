@@ -7,10 +7,16 @@ import {
   type NumericField,
   type ScoreMultiplier,
 } from '../types/anime';
-import type { Distribution, FieldCount, Percentiles, TypeDistribution } from '../types/statistics';
+import type {
+  CatalogStatsItem,
+  Distribution,
+  FieldCount,
+  Percentiles,
+  TypeDistribution,
+} from '../types/statistics';
 import { getCatalogTime, isTimeSortField } from './catalogTime';
 
-const getNumericValue = (item: AnimeItem, field: AnimeField): number | undefined => {
+const getNumericValue = (item: CatalogStatsItem, field: AnimeField): number | undefined => {
   switch (field) {
     case AnimeField.Score:
       return item.score;
@@ -36,7 +42,7 @@ const getNumericValue = (item: AnimeItem, field: AnimeField): number | undefined
 type FieldValue = number | FieldMap | undefined;
 type FieldMap = { [key: string]: number };
 
-const getMapValue = (item: AnimeItem, field: AnimeField): FieldMap => {
+const getMapValue = (item: CatalogStatsItem, field: AnimeField): FieldMap => {
   switch (field) {
     case AnimeField.Genres:
       return item.genres || {};
@@ -49,7 +55,7 @@ const getMapValue = (item: AnimeItem, field: AnimeField): FieldMap => {
   }
 };
 
-function getFieldValue(item: AnimeItem, field: AnimeField): FieldValue {
+function getFieldValue(item: CatalogStatsItem, field: AnimeField): FieldValue {
   if (isNumericField(field)) {
     return getNumericValue(item, field);
   }
@@ -57,7 +63,7 @@ function getFieldValue(item: AnimeItem, field: AnimeField): FieldValue {
 }
 
 export const getDistribution = (
-  data: AnimeItem[],
+  data: CatalogStatsItem[],
   ranges: readonly number[],
   field: AnimeField
 ): Distribution[] => {
@@ -82,7 +88,7 @@ export const getDistribution = (
   return distribution;
 };
 
-export const getFieldCounts = (animeList: AnimeItem[], field: AnimeField): FieldCount[] => {
+export const getFieldCounts = (animeList: CatalogStatsItem[], field: AnimeField): FieldCount[] => {
   const counts: { [key: string]: number } = {};
 
   animeList.forEach((anime) => {
@@ -102,7 +108,7 @@ export const getFieldCounts = (animeList: AnimeItem[], field: AnimeField): Field
     .sort((a, b) => b.count - a.count);
 };
 
-export const getPercentiles = (data: AnimeItem[], field: AnimeField): Percentiles => {
+export const getPercentiles = (data: CatalogStatsItem[], field: AnimeField): Percentiles => {
   const values = data
     .map((item) => getNumericValue(item, field))
     .filter((value): value is number => value !== undefined)
@@ -127,7 +133,7 @@ export const getPercentiles = (data: AnimeItem[], field: AnimeField): Percentile
   };
 };
 
-export const getTypeDistribution = (data: AnimeItem[]): TypeDistribution[] => {
+export const getTypeDistribution = (data: CatalogStatsItem[]): TypeDistribution[] => {
   const counts: { [key: string]: number } = {};
   data.forEach((item) => {
     if (item.type) {
