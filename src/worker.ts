@@ -133,6 +133,7 @@ type Env = {
   AUTH0_ISSUER?: string;
   AUTH0_MCP_AUDIENCE?: string;
   APP_HEALTH_INGEST_KEY?: string;
+  APP_HEALTH_ENDPOINT_TELEMETRY?: string;
   APP_HEALTH_STAGE_SAMPLE_RATE?: string;
 };
 
