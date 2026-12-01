@@ -1,9 +1,10 @@
 'use client';
 
 import { Link, useRouterState } from '@tanstack/react-router';
+import { useEffect, useRef } from 'react';
 import { useAuth } from '@/lib/auth';
 import { PRODUCT_NAME, PUBLISHER_NAME } from '@/lib/brand';
-import { LoadingStatus, Skeleton } from '@/components/ui/loading-state';
+import { LoadingStatus, RouteProgress, Skeleton } from '@/components/ui/loading-state';
 import { Button } from '@/components/ui/button';
 import GoogleSignInButton from './GoogleSignInButton';
 import { ChevronDown } from 'lucide-react';
@@ -55,6 +56,13 @@ function closeDetails(event: React.MouseEvent<HTMLElement>) {
   event.currentTarget.closest('details')?.removeAttribute('open');
 }
 
+function closeDetailsOnBlur(event: React.FocusEvent<HTMLDetailsElement>) {
+  // Safari can blur the summary without focusing the link on pointer input.
+  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+    event.currentTarget.removeAttribute('open');
+  }
+}
+
 function closeDetailsOnEscape(event: React.KeyboardEvent<HTMLElement>) {
   if (event.key !== 'Escape') return;
   event.currentTarget.removeAttribute('open');
@@ -64,6 +72,7 @@ function closeDetailsOnEscape(event: React.KeyboardEvent<HTMLElement>) {
 export default function Navigation() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { user, loading, logout } = useAuth();
+  const navigationRef = useRef<HTMLElement>(null);
   const mangaMode = isMangaPath(pathname);
   const links = mangaMode ? mangaLinks : animeLinks;
   // Site brand link goes to the marketing landing; section toggle goes to the
@@ -72,8 +81,21 @@ export default function Navigation() {
   const animeSectionHref = '/search';
   const mangaSectionHref = '/manga';
 
+  useEffect(() => {
+    function closeMenuOnOutsidePointer(event: PointerEvent) {
+      const openMenu = navigationRef.current?.querySelector('details[open]');
+      if (openMenu && event.target instanceof Node && !openMenu.contains(event.target)) {
+        openMenu.removeAttribute('open');
+      }
+    }
+
+    document.addEventListener('pointerdown', closeMenuOnOutsidePointer);
+    return () => document.removeEventListener('pointerdown', closeMenuOnOutsidePointer);
+  }, []);
+
   return (
     <nav
+      ref={navigationRef}
       aria-label="Main navigation"
       className="sticky top-0 z-50 border-b border-border/80 bg-background/90 backdrop-blur-md"
     >
@@ -113,13 +135,10 @@ export default function Navigation() {
           ))}
           <details
             key={pathname}
+            name="navigation-menu"
             className="group relative ml-auto lg:ml-0"
             onKeyDown={closeDetailsOnEscape}
-            onBlur={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
-                event.currentTarget.removeAttribute('open');
-              }
-            }}
+            onBlur={closeDetailsOnBlur}
           >
             <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-md px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground sm:px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
               More{' '}
@@ -152,7 +171,12 @@ export default function Navigation() {
               <Skeleton className="hidden h-3 w-14 bg-muted/45 sm:block" />
             </div>
           ) : user ? (
-            <details className="relative" onKeyDown={closeDetailsOnEscape}>
+            <details
+              name="navigation-menu"
+              className="lg:relative"
+              onKeyDown={closeDetailsOnEscape}
+              onBlur={closeDetailsOnBlur}
+            >
               <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                 <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-primary/15 text-xs text-primary">
                   {user.picture ? (
@@ -169,7 +193,7 @@ export default function Navigation() {
                   {user.name.split(' ')[0]}
                 </span>
               </summary>
-              <div className="absolute right-0 top-full z-50 mt-2 min-w-48 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md">
+              <div className="absolute right-4 top-full z-50 mt-2 min-w-48 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md sm:right-6 lg:right-0">
                 <div className="px-2 py-1.5 text-xs text-muted-foreground">{user.email}</div>
                 <Button
                   variant="ghost"
@@ -193,6 +217,7 @@ export default function Navigation() {
           )}
         </div>
       </div>
+      <RouteProgress />
     </nav>
   );
 }
