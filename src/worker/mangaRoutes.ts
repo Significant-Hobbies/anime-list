@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import { filterMangaList, getMangaFieldValue } from '../dataProcessor';
 import { deleteFromMangaWatchlist, getMangaWatchlist, upsertMangaWatchlist } from '../db/watchlist';
 import { getMangaByMalId } from '../db/mangaData';
+import { getCatalogStatsRows } from '../db/catalogStats';
 import { mangaStore } from '../store/mangaStore';
 import { hideWatchedItems, takePage } from '../controllers/helpers';
 import { mangaFilterRequestSchema } from '../validators/mangaFilters';
@@ -145,7 +146,9 @@ export function registerMangaRoutes(
     const isBaseStats = !user?.userId && c.req.query('hideWatched') === undefined;
     return withStatsCache(c, '/api/manga/stats', isBaseStats, async (stages) => {
       const storeStart = performance.now();
-      let mangaList = await mangaStore.getMangaList();
+      let mangaList = isBaseStats
+        ? await getCatalogStatsRows('manga')
+        : await mangaStore.getMangaList();
       stages.store_ms = performance.now() - storeStart;
       if (user?.userId && hideWatched.length > 0) {
         mangaList = await hideWatchedItems(

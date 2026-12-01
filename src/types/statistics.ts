@@ -1,3 +1,22 @@
+import type { AnimeItem } from './anime';
+
+export type CatalogStatsItem = Pick<
+  AnimeItem,
+  | 'mal_id'
+  | 'type'
+  | 'score'
+  | 'scored_by'
+  | 'rank'
+  | 'popularity'
+  | 'members'
+  | 'favorites'
+  | 'year'
+  | 'episodes'
+  | 'genres'
+  | 'themes'
+  | 'demographics'
+>;
+
 export interface Distribution {
   range: string;
   count: number;

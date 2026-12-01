@@ -30,6 +30,8 @@ import {
   upsertUserTag,
 } from './db/watchlist';
 import { getAnimeStats } from './statistics';
+import { getCatalogStatsRows } from './db/catalogStats';
+import type { CatalogStatsItem } from './types/statistics';
 import { animeStore } from './store/animeStore';
 import { mangaStore } from './store/mangaStore';
 import {
@@ -510,11 +512,11 @@ app.post('/api/search', optionalAuth, async (c) => {
 
 // Stats
 async function filterStatsAnimeList(
-  animeList: AnimeItem[],
+  animeList: CatalogStatsItem[],
   userId: string | undefined,
   includeWatched: string[],
   hideWatched: string[]
-): Promise<AnimeItem[]> {
+): Promise<CatalogStatsItem[]> {
   if (userId && includeWatched.length > 0) {
     animeList = await includeOnlyWatchedItems(
       animeList,
@@ -551,7 +553,9 @@ app.get('/api/stats', optionalAuth, async (c) => {
   const isBaseStats = !user?.userId && includeWatched.length === 0 && hideWatched.length === 0;
   return withStatsCache(c, '/api/stats', isBaseStats, async (stages) => {
     const storeStart = performance.now();
-    const catalog = await animeStore.getAnimeList();
+    const catalog = isBaseStats
+      ? await getCatalogStatsRows('anime')
+      : await animeStore.getAnimeList();
     stages.store_ms = performance.now() - storeStart;
     const animeList = await filterStatsAnimeList(
       catalog,
