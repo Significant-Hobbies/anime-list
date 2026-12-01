@@ -263,6 +263,29 @@ it('pages through the same viewing plan shown on the site and isolates connected
   }
 });
 
+it('returns an empty viewing plan and rejects invalid schedule pagination', async () => {
+  const emptyReader = (await createApiToken('fixture-empty-plan', 'reader')).token;
+  const items = await call('get_schedule_items', {}, emptyReader);
+  expect(items.isError).not.toBe(true);
+  expect(items.structuredContent).toEqual({ items: [], total: 0, nextOffset: null });
+
+  const timeline = await call('get_schedule_timeline', {}, emptyReader);
+  expect(timeline.isError).not.toBe(true);
+  expect(timeline.structuredContent).toMatchObject({
+    timeline: [],
+    stats: { total_episodes: 0, total_days: 0 },
+    nextOffset: null,
+  });
+
+  for (const [tool, maxLimit] of [
+    ['get_schedule_items', 50],
+    ['get_schedule_timeline', 30],
+  ] as const) {
+    expect((await call(tool, { limit: maxLimit + 1 }, emptyReader)).isError).toBe(true);
+    expect((await call(tool, { offset: -1 }, emptyReader)).isError).toBe(true);
+  }
+});
+
 it('imports historical completions through the website without inventing or overwriting dates', async () => {
   async function post(path: string, body: unknown) {
     const response = await worker.fetch(
