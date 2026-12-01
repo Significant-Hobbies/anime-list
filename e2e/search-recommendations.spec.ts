@@ -128,7 +128,7 @@ test('signed-in anime search combines recommendation order with filters and pagi
   await expect(sort).toHaveText('Recommended for you');
   await expect(page.getByRole('heading', { name: 'Result 1 (recommended)' })).toBeVisible();
   await expect(page.getByText('Matches your taste: Drama, Strategy')).toBeVisible();
-  await expect(page.getByText(/only titles outside your list appear/)).toBeVisible();
+  await expect(page.getByText(/only titles outside your list appear/i)).toBeVisible();
   await page.getByRole('button', { name: 'Drama', exact: true }).click();
   await expect
     .poll(() => searches.at(-1)?.filters)
