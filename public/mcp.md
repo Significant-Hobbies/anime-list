@@ -34,6 +34,10 @@ Endpoint:  https://anime.significanthobbies.com/api/mcp
 
 - get_anime_stats  — Aggregate stats over the anime catalog.
 
+- get_manga_stats  — Aggregate stats over the manga catalog.
+
+- get_catalog_updates  — Read the latest additions to the anime catalog.
+
 - get_random_anime  — Random anime, optionally filtered by genre.
 
 ## Personal tools

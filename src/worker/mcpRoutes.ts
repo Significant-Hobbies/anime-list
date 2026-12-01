@@ -198,6 +198,25 @@ const TOOLS: ToolDef[] = [
     inputSchema: {},
   },
   {
+    name: 'get_manga_stats',
+    description:
+      'Read aggregate manga statistics, including score, year, genre, theme, and format. The API field totalAnime is the number of manga for this tool.',
+    method: 'GET',
+    path: '/api/manga/stats',
+    auth: false,
+    inputSchema: {},
+  },
+  {
+    name: 'get_catalog_updates',
+    description:
+      'Read the latest anime catalog additions in published order, including MAL ID, title, format, and date added.',
+    method: 'GET',
+    path: '/api/changelog',
+    auth: false,
+    buildUrl: (origin, args) => `${origin}/api/changelog?limit=${args.limit}`,
+    inputSchema: { limit: z.number().int().min(1).max(200).default(20) },
+  },
+  {
     name: 'get_random_anime',
     description:
       'Random anime from the catalog. Optional { genre, limit } — limit clamped to [1,20]. Same shape as GET /api/anime/random.',

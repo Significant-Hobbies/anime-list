@@ -39,6 +39,8 @@ const PUBLIC_TOOLS = [
   { name: 'get_anime_detail', desc: 'Full detail for one anime by MAL id.' },
   { name: 'get_manga_detail', desc: 'Full detail for one manga by MAL id.' },
   { name: 'get_anime_stats', desc: 'Aggregate stats over the anime catalog.' },
+  { name: 'get_manga_stats', desc: 'Aggregate stats over the manga catalog.' },
+  { name: 'get_catalog_updates', desc: 'Read the latest additions to the anime catalog.' },
   { name: 'get_random_anime', desc: 'Random anime, optionally filtered by genre.' },
 ];
 

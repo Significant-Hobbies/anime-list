@@ -56,6 +56,12 @@ const animeDetail = z.object({
   watchlistEntry,
 });
 const mangaDetail = z.object({ manga: title, watchlistEntry });
+const catalogStats = z.looseObject({
+  totalAnime: z.number(),
+  genreCounts: counts.optional(),
+  themeCounts: counts.optional(),
+  demographicCounts: counts.optional(),
+});
 
 export const catalogOutputs: Record<string, z.ZodType> = {
   search_anime: search,
@@ -74,11 +80,20 @@ export const catalogOutputs: Record<string, z.ZodType> = {
     array: strings,
     text: strings.optional(),
   }),
-  get_anime_stats: z.looseObject({
-    totalAnime: z.number(),
-    genreCounts: counts.optional(),
-    themeCounts: counts.optional(),
-    demographicCounts: counts.optional(),
+  get_anime_stats: catalogStats,
+  get_manga_stats: catalogStats,
+  get_catalog_updates: z.object({
+    changes: z
+      .array(
+        z.object({
+          date: z.string().nullable(),
+          title: z.string(),
+          title_english: z.string().nullable(),
+          type: z.string().nullable(),
+          mal_id: z.number().int().positive(),
+        })
+      )
+      .max(200),
   }),
   list_watchlist: listPage,
   list_manga_watchlist: listPage,

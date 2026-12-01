@@ -53,6 +53,8 @@ describe('handleMcpRequest', () => {
         'get_anime_detail',
         'get_manga_detail',
         'get_anime_stats',
+        'get_manga_stats',
+        'get_catalog_updates',
         'get_random_anime',
         'list_watchlist',
         'list_manga_watchlist',
@@ -73,6 +75,64 @@ describe('handleMcpRequest', () => {
       expect(tool.inputSchema).toBeDefined();
       expect(tool.outputSchema).toBeDefined();
     }
+  });
+
+  it.each([
+    {
+      tool: 'get_manga_stats',
+      args: {},
+      path: '/api/manga/stats',
+      data: { totalAnime: 2, genreCounts: [{ field: 'Action', count: 2 }] },
+    },
+    {
+      tool: 'get_catalog_updates',
+      args: { limit: 7 },
+      path: '/api/changelog?limit=7',
+      data: {
+        changes: [
+          {
+            date: '2026-11-30',
+            title: 'Latest addition',
+            title_english: null,
+            type: 'TV',
+            mal_id: 1,
+          },
+        ],
+      },
+    },
+  ])(
+    'exposes $tool without forwarding an authenticated caller',
+    async ({ tool, args, path, data }) => {
+      const upstream = vi.fn().mockResolvedValueOnce(Response.json(data));
+      vi.stubGlobal('fetch', upstream);
+      const response = await mcpCall(
+        'tools/call',
+        { name: tool, arguments: args },
+        'Bearer anime_list_fixture'
+      );
+      const body = await response.json();
+      expect(body.result.structuredContent).toMatchObject({
+        ok: true,
+        retrievalMode: 'public-catalog',
+        sourceUrl: `http://localhost:8787${path}`,
+        data,
+      });
+      expect(upstream).toHaveBeenCalledTimes(1);
+      const [url, init] = upstream.mock.calls[0]!;
+      expect(new URL(url).pathname + new URL(url).search).toBe(path);
+      expect(new Headers(init.headers).has('authorization')).toBe(false);
+    }
+  );
+
+  it('rejects a catalog update limit above the product history view before fetching', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const response = await mcpCall('tools/call', {
+      name: 'get_catalog_updates',
+      arguments: { limit: 201 },
+    });
+    expect((await response.json()).result.isError).toBe(true);
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it('rejects an owner watchlist read before making an upstream request', async () => {
