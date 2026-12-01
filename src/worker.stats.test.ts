@@ -1,5 +1,6 @@
 // @vitest-environment node
 /// <reference types="@cloudflare/workers-types" />
+import { DatabaseSync } from 'node:sqlite';
 import { SignJWT } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from './worker';
@@ -8,6 +9,7 @@ import { animeStore } from './store/animeStore';
 import { mangaStore } from './store/mangaStore';
 import * as statistics from './statistics';
 import * as apiTokens from './db/apiTokens';
+import * as catalogStats from './db/catalogStats';
 import * as users from './db/users';
 import * as watchlists from './db/watchlist';
 
@@ -36,7 +38,7 @@ const fetchMock = vi.fn(
 
 async function call(
   path: string,
-  options: { token?: string; key?: string; rate?: string; colo?: string } = {}
+  options: { token?: string; key?: string; rate?: string; colo?: string; db?: D1Database } = {}
 ) {
   const pending: Promise<unknown>[] = [];
   const request = new Request(`https://anime.example${path}`, {
@@ -46,7 +48,7 @@ async function call(
   const response = await worker.fetch(
     request,
     {
-      DB: { prepare: vi.fn() } as unknown as D1Database,
+      DB: options.db ?? ({ prepare: vi.fn() } as unknown as D1Database),
       JWT_SECRET,
       GOOGLE_CLIENT_ID: 'test-google-client',
       APP_HEALTH_INGEST_KEY: options.key,
@@ -80,6 +82,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(animeStore, 'getAnimeList').mockResolvedValue(catalog);
   vi.spyOn(mangaStore, 'getMangaList').mockResolvedValue(catalog);
+  vi.spyOn(catalogStats, 'getCatalogStatsRows').mockResolvedValue(catalog);
   vi.spyOn(statistics, 'getAnimeStats');
   vi.spyOn(statistics, 'getMangaStats');
   vi.spyOn(watchlists, 'getAnimeWatchlist').mockResolvedValue({
@@ -209,6 +212,50 @@ it('uses the verified OAuth subject to scope an MCP watchlist read', async () =>
 });
 
 describe.each(['/api/stats', '/api/manga/stats'])('%s edge cache and stages', (route) => {
+  it('matches full-catalog charts on public cold reads using only the requested columns', async () => {
+    vi.mocked(catalogStats.getCatalogStatsRows).mockRestore();
+    const media = route === '/api/stats' ? 'anime' : 'manga';
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(`CREATE TABLE ${media}_data (
+        mal_id INTEGER, type TEXT, score REAL, members INTEGER, favorites INTEGER, year INTEGER,
+        genres TEXT, themes TEXT, demographics TEXT, synopsis TEXT
+      )`);
+      const insert = sqlite.prepare(`INSERT INTO ${media}_data VALUES (?,?,?,?,?,?,?,?,?,?)`);
+      for (const entry of catalog) {
+        insert.run(
+          entry.mal_id,
+          null,
+          entry.score,
+          entry.members,
+          entry.favorites,
+          entry.year,
+          JSON.stringify(entry.genres),
+          JSON.stringify(entry.themes),
+          JSON.stringify(entry.demographics),
+          'Description irrelevant to catalog statistics'
+        );
+      }
+      const prepare = vi.fn((sql: string) => ({
+        all: async () => ({ results: sqlite.prepare(sql).all() }),
+      }));
+      const db = { prepare } as unknown as D1Database;
+      const publicResult = await call(route, { db });
+      expect(publicResult.headers.get('X-Stats-Cache')).toBe('MISS');
+      expect(prepare).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(`FROM ${media}_data`)
+      );
+      expect(prepare.mock.calls[0][0]).not.toMatch(/\*|\bJOIN\b|synopsis/i);
+      expect(animeStore.getAnimeList).not.toHaveBeenCalled();
+      expect(mangaStore.getMangaList).not.toHaveBeenCalled();
+      const privateResult = await call(route, { token: await signedToken() });
+      expect(privateResult.headers.get('X-Stats-Cache')).toBe('BYPASS');
+      expect(await publicResult.json()).toEqual(await privateResult.json());
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it('caches a MISS and serves a HIT without loading or computing again', async () => {
     const miss = await call(route, { key: 'test-key', rate: '1', colo: 'BOM' });
     const expected = await miss.json();
@@ -222,9 +269,11 @@ describe.each(['/api/stats', '/api/manga/stats'])('%s edge cache and stages', (r
     expect(
       route === '/api/stats' ? statistics.getAnimeStats : statistics.getMangaStats
     ).toHaveBeenCalledTimes(1);
-    expect(
-      route === '/api/stats' ? animeStore.getAnimeList : mangaStore.getMangaList
-    ).toHaveBeenCalledTimes(1);
+    expect(catalogStats.getCatalogStatsRows).toHaveBeenCalledExactlyOnceWith(
+      route === '/api/stats' ? 'anime' : 'manga'
+    );
+    expect(animeStore.getAnimeList).not.toHaveBeenCalled();
+    expect(mangaStore.getMangaList).not.toHaveBeenCalled();
     expect(hit.headers.get('Server-Timing')).toContain('edge_cache;desc="HIT"');
     expect(hit.headers.get('Server-Timing')).not.toContain('store;');
     const logs = stageLogs();
@@ -332,7 +381,7 @@ describe.each(['/api/stats', '/api/manga/stats'])('%s edge cache and stages', (r
 
 describe('stats route-specific behavior', () => {
   it('keeps empty manga catalogs uncached and logs the 404 stage outcome', async () => {
-    vi.mocked(mangaStore.getMangaList).mockResolvedValue([]);
+    vi.mocked(catalogStats.getCatalogStatsRows).mockResolvedValue([]);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const response = await call('/api/manga/stats', { key: 'test-key', rate: '1' });
       expect(response.status).toBe(404);
@@ -340,7 +389,7 @@ describe('stats route-specific behavior', () => {
       expect(response.headers.has('Cache-Control')).toBe(false);
     }
     expect(put).not.toHaveBeenCalled();
-    expect(mangaStore.getMangaList).toHaveBeenCalledTimes(2);
+    expect(catalogStats.getCatalogStatsRows).toHaveBeenCalledTimes(2);
     expect(statistics.getMangaStats).not.toHaveBeenCalled();
     expect(stageLogs()[0].props).toMatchObject({ status: 404, compute_ms: 0 });
   });
