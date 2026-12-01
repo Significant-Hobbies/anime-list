@@ -91,6 +91,7 @@ export const catalogOutputs: Record<string, z.ZodType> = {
           title_english: z.string().nullable(),
           type: z.string().nullable(),
           mal_id: z.number().int().positive(),
+          canonicalUrl: z.url(),
         })
       )
       .max(200),

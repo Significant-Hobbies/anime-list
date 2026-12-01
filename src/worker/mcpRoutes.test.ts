@@ -1,3 +1,5 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { handleMcpRequest } from '../worker/mcpRoutes';
 
@@ -133,6 +135,35 @@ describe('handleMcpRequest', () => {
     });
     expect((await response.json()).result.isError).toBe(true);
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('returns catalog update links accepted by a schema-validating MCP client', async () => {
+    const upstream = async () =>
+      Response.json({
+        changes: [
+          { date: '2026-11-30', title: 'Recent title', title_english: null, type: 'TV', mal_id: 1 },
+        ],
+      });
+    const client = new Client({ name: 'schema-check', version: '1.0.0' });
+    const transport = new StreamableHTTPClientTransport(new URL('http://localhost:8787/api/mcp'), {
+      fetch: async (request, init) => handleMcpRequest(new Request(request, init), upstream, null),
+    });
+    try {
+      await client.connect(transport);
+      await client.listTools();
+      const result = await client.callTool({
+        name: 'get_catalog_updates',
+        arguments: { limit: 1 },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        data: {
+          changes: [{ mal_id: 1, canonicalUrl: 'https://anime.significanthobbies.com/anime/1' }],
+        },
+      });
+    } finally {
+      await client.close();
+    }
   });
 
   it('rejects an owner watchlist read before making an upstream request', async () => {
