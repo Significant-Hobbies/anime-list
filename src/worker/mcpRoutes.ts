@@ -83,8 +83,6 @@ function searchBody(args: Record<string, unknown>) {
       ...(Array.isArray(search.filters) ? search.filters : []),
       { field: 'title', action: 'CONTAINS', value: query },
     ];
-  if (search.sortBy === 'recommended' && search.hideWatched === undefined && !search.includeWatched)
-    search.hideWatched = ['Done', 'Completed', 'Dropped', 'Avoiding'];
   return search;
 }
 const queryField = z
@@ -98,7 +96,7 @@ const TOOLS: ToolDef[] = [
   {
     name: 'search_anime',
     description:
-      'Search and page through the anime catalog. Input: { filters: [{field, action, value}], sortBy (use "recommended" with a connected account for personalized ranking), airing: "any"|"yes"|"no", pagesize, offset }. Returns filteredList plus pageInfo { total, returned, hasMore, nextOffset }; when nextCall is present, call it to continue.',
+      'Search and page through the anime catalog. With a connected account, "recommended" ranks titles outside your watchlist. Use another sort with includeWatched to browse your saved titles. Returns filteredList and pageInfo. Follow nextCall to continue.',
     method: 'POST',
     path: '/api/search',
     auth: false,
@@ -110,7 +108,7 @@ const TOOLS: ToolDef[] = [
         .max(30)
         .optional()
         .describe(
-          'Exclude entries with these watch statuses. In recommended order pass an empty list to include all statuses.'
+          'Exclude entries with these watch statuses. Recommended already hides all saved titles.'
         ),
       includeWatched: z
         .array(watchTagSchema)

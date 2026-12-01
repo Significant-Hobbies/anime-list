@@ -1,4 +1,5 @@
-import { buildTasteRecommendations, sortSearchByTaste } from './recommendations';
+import { buildTasteRecommendations } from './recommendations';
+import { rankAnimeSearch } from './searchRecommendations';
 import type { AnimeItem } from './types/anime';
 import type { WatchlistData } from './types/watchlist';
 
@@ -109,34 +110,68 @@ describe('buildTasteRecommendations', () => {
   });
 });
 
-it('explains the strongest positive signals for ranked unseen anime', () => {
+it('learns from every saved title equally and excludes all statuses, even exact titles', () => {
   const catalog = [
     anime(1, 'Favorite drama', ['Drama'], ['Strategy']),
     anime(2, 'Favorite action', ['Action'], ['Strategy']),
     anime(3, 'Dropped comedy', ['Comedy']),
-    anime(4, 'Strong match', ['Action', 'Drama', 'Comedy'], ['Strategy']),
+    anime(4, 'Strong match', ['Drama'], ['Strategy']),
     anime(5, 'No match', ['Fantasy']),
+    anime(6, 'Delayed series', ['Drama']),
+    anime(7, 'Another catalog title', ['Adventure']),
   ];
-  const { ranked, explainMatch } = sortSearchByTaste(
-    catalog,
-    catalog,
-    {
-      user: { id: 'u1', name: 'User' },
-      anime: {
-        '1': { id: '1', status: 'Watching' },
-        '2': { id: '2', status: 'Done' },
-        '3': { id: '3', status: 'Dropped' },
+  const run = (statuses: string[]) =>
+    rankAnimeSearch(
+      catalog,
+      catalog.slice(0, 6),
+      {
+        user: { id: 'u1', name: 'User' },
+        anime: Object.fromEntries(
+          [1, 2, 3, 6].map((id, index) => [id, { id: String(id), status: statuses[index] }])
+        ),
       },
+      new Set(['favorite drama'])
+    );
+  const result = run(['Watching', 'Done', 'Dropped', 'Delaying']);
+  const relabeled = run(['Other', 'Delaying', 'Done', 'Watching']);
+
+  expect(result.ranked.map(({ anime }) => anime.mal_id)).toEqual([4, 5]);
+  expect(result.ranked).toEqual(relabeled.ranked);
+  expect(result.explainMatch(result.ranked[0].anime)).toEqual(
+    expect.arrayContaining(['Strategy', 'Drama'])
+  );
+  expect(result.explainMatch(result.ranked[1].anime)).toBeUndefined();
+});
+
+it('keeps an eligible exact match first and prefers stronger vote support on public ties', () => {
+  const catalog = [
+    { ...anime(1, 'Popular result', ['Action']), scored_by: 50_000 },
+    { ...anime(2, 'Smaller result', ['Action']), scored_by: 100 },
+    { ...anime(3, 'Exact match', ['Action']), scored_by: 30 },
+  ];
+  expect(
+    rankAnimeSearch(catalog, catalog, null, new Set(['exact match'])).ranked.map(
+      ({ anime }) => anime.mal_id
+    )
+  ).toEqual([3, 1, 2]);
+});
+
+it('uses synopsis similarity to rank otherwise equal recommendations', () => {
+  const shared = 'Rival cartographers chart the labyrinth beneath a frozen observatory.';
+  const catalog = [
+    { ...anime(1, 'Glacial Expedition', ['Adventure']), synopsis: shared },
+    {
+      ...anime(2, 'The Bakehouse', ['Adventure']),
+      synopsis: 'Bakers deliver sourdough across town.',
     },
+    { ...anime(3, 'Frostbound Atlas', ['Adventure']), synopsis: shared },
+  ];
+  const result = rankAnimeSearch(
+    catalog,
+    catalog,
+    { user: { id: 'u1', name: 'User' }, anime: { '1': { id: '1', status: 'Delaying' } } },
     new Set()
   );
 
-  expect(ranked[0].anime.mal_id).toBe(4);
-  expect(ranked.map(({ anime, points }) => explainMatch(anime, points))).toEqual([
-    ['Strategy', 'Drama'],
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-  ]);
+  expect(result.ranked.map(({ anime }) => anime.mal_id)).toEqual([3, 2]);
 });

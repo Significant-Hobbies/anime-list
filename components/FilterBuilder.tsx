@@ -159,9 +159,15 @@ const PUBLIC_ANIME_SORT_OPTIONS = ANIME_SORT_OPTIONS.filter(
   ({ value }) => value !== RECOMMENDED_SORT
 );
 
-function useAnimeSearchSort(signedIn: boolean) {
+function useAnimeSearchSort(
+  signedIn: boolean,
+  watchlistMode: 'hide' | 'show',
+  selectedTags: string[] | null
+) {
   const [selected, setSortBy] = useQueryState('sort', parseAsString);
-  const sortOptions = signedIn ? ANIME_SORT_OPTIONS : PUBLIC_ANIME_SORT_OPTIONS;
+  const showOnlySelected = watchlistMode === 'show' && Boolean(selectedTags?.length);
+  const sortOptions =
+    signedIn && !showOnlySelected ? ANIME_SORT_OPTIONS : PUBLIC_ANIME_SORT_OPTIONS;
   const sort =
     sortOptions.find(({ value }) => value === normalizeTimeSort(selected ?? '')) ?? sortOptions[0];
   return { sort, sortOptions, setSortBy };
@@ -302,7 +308,6 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   const { entries, track } = useRequestActivity();
   const [customFilters, setFilters] = useQueryState('af', filtersParser);
   const [searchText, setSearchText] = useQueryState('q', parseAsString.withDefault(''));
-  const { sort, sortOptions, setSortBy } = useAnimeSearchSort(!!user);
   const [selectedSeason, setSelectedSeason] = useQueryState(
     'season',
     parseAsString.withDefault('any')
@@ -323,6 +328,11 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   const [watchlistMode, setWatchlistMode] = useQueryState(
     'wm',
     parseAsStringLiteral(['hide', 'show'] as const).withDefault('hide')
+  );
+  const { sort, sortOptions, setSortBy } = useAnimeSearchSort(
+    !!user,
+    watchlistMode,
+    selectedWatchTags
   );
   const [pagesize, setPagesize] = useQueryState(
     'pagesize',
@@ -708,9 +718,9 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
       {sort.value === RECOMMENDED_SORT && (
         <p className="text-sm text-muted-foreground">
-          Recommended ranks matches to genres and themes in your watchlist first. Watching and Done
-          add weight. Delaying and Dropped lower it. Titles with no taste match fall back to public
-          score.
+          Recommended ranks new titles by rating, vote count, release date, and similarity to your
+          watchlist. Your saved titles shape genre and theme preferences. Only titles outside your
+          list appear.
         </p>
       )}
 
