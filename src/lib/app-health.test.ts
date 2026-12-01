@@ -4,7 +4,7 @@ import { observeRequest } from './app-health';
 
 afterEach(() => vi.unstubAllGlobals());
 
-async function telemetryFor(path: string) {
+async function telemetryFor(path: string, enabled = true) {
   const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
     const batch = JSON.parse(String(init?.body));
     return Response.json(batch);
@@ -16,7 +16,10 @@ async function telemetryFor(path: string) {
     new Request(`https://anime.example${path}`),
     new Response(null, { status: 200 }),
     12,
-    { APP_HEALTH_INGEST_KEY: 'test-ingest-key' },
+    {
+      APP_HEALTH_INGEST_KEY: 'test-ingest-key',
+      APP_HEALTH_ENDPOINT_TELEMETRY: enabled ? '1' : undefined,
+    },
     { waitUntil: (promise: Promise<unknown>) => pending.push(promise) } as ExecutionContext
   );
 
@@ -25,6 +28,11 @@ async function telemetryFor(path: string) {
 }
 
 describe('App Health route privacy', () => {
+  it('sends no request telemetry by default even with an ingest key', async () => {
+    const fetchMock = await telemetryFor('/api/anime/12345', false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('uses fixed templates for MAL, tag, and token identifiers', async () => {
     const cases = [
       ['/api/anime/12345', '/api/anime/:malId', '12345'],

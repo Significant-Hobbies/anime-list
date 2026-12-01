@@ -52,6 +52,7 @@ async function call(
       JWT_SECRET,
       GOOGLE_CLIENT_ID: 'test-google-client',
       APP_HEALTH_INGEST_KEY: options.key,
+      APP_HEALTH_ENDPOINT_TELEMETRY: '1',
       APP_HEALTH_STAGE_SAMPLE_RATE: options.rate,
     },
     { waitUntil: (promise: Promise<unknown>) => pending.push(promise) } as ExecutionContext
