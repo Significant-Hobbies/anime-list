@@ -1,9 +1,9 @@
 import { getSchedule, upsertScheduleItems } from '../db/schedule';
-import { computeTimeline } from './scheduleTimeline';
+import { computeTimeline, type TimelineWindow } from './scheduleTimeline';
 
-export async function buildScheduleTimelineResponse(userId: string) {
+export async function buildScheduleTimelineResponse(userId: string, window?: TimelineWindow) {
   const items = await getSchedule(userId);
-  const { timeline, stats } = computeTimeline(items);
+  const { timeline, stats } = computeTimeline(items, undefined, window);
   return { items, timeline, stats };
 }
 

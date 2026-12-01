@@ -2,7 +2,7 @@
 
 > Filter and explore anime and manga titles from MyAnimeList with advanced search, statistics, schedules, and watchlists.
 
-Generated: 2026-11-25
+Generated: 2026-12-01
 
 ---
 <!-- source: https://anime.significanthobbies.com/ -->
@@ -357,6 +357,10 @@ Endpoint:  https://anime.significanthobbies.com/api/mcp
 
 - get_anime_stats  — Aggregate stats over the anime catalog.
 
+- get_manga_stats  — Aggregate stats over the manga catalog.
+
+- get_catalog_updates  — Read the latest additions to the anime catalog.
+
 - get_random_anime  — Random anime, optionally filtered by genre.
 
 ## Personal tools
@@ -364,6 +368,10 @@ Endpoint:  https://anime.significanthobbies.com/api/mcp
 - get_watchlist  — Filter your anime and manga by status, tags or rating and page through the results.
 
 - get_watchlist_entry  — Read one season or manga entry by catalog ID.
+
+- get_schedule_items  — Read the titles and viewing pace in your plan.
+
+- get_schedule_timeline  — Read your viewing plan and upcoming episode ranges.
 
 - get_user_preferences / update_user_preferences  — Inspect, save or clear your discovery preferences.
 

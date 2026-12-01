@@ -50,6 +50,8 @@ const AUTH_TOOLS = [
     desc: 'Filter your anime and manga by status, tags or rating and page through the results.',
   },
   { name: 'get_watchlist_entry', desc: 'Read one season or manga entry by catalog ID.' },
+  { name: 'get_schedule_items', desc: 'Read the titles and viewing pace in your plan.' },
+  { name: 'get_schedule_timeline', desc: 'Read your viewing plan and upcoming episode ranges.' },
   {
     name: 'get_user_preferences / update_user_preferences',
     desc: 'Inspect, save or clear your discovery preferences.',

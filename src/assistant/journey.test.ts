@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -177,6 +179,111 @@ describe('scoped MCP tracking journey', () => {
     ).structuredContent;
     expect(publicResult.results.length).toBeGreaterThan(0);
   });
+});
+
+it('pages through the same viewing plan shown on the site and isolates connected owners', async () => {
+  sqlite.exec(`
+    UPDATE anime_data SET episodes = 8 WHERE mal_id = 1;
+    UPDATE anime_data SET episodes = 2 WHERE mal_id = 2;
+    UPDATE anime_data SET episodes = 5 WHERE mal_id = 3;
+    INSERT INTO anime_schedule (user_id, mal_id, episodes_per_day, episodes_watched, sort_order)
+    VALUES ('a', '1', 3, 1, 0), ('a', '2', 2, 0, 1), ('a', '4', 2, 0, 2),
+           ('b', '3', 2, 0, 0);
+  `);
+  const site = await worker.fetch(
+    new Request('https://fixture.invalid/api/schedule/timeline', {
+      headers: { Authorization: 'Bearer ' + reader },
+    }),
+    env,
+    ctx
+  );
+  expect(site.status).toBe(200);
+  const plan = await site.json();
+
+  const client = new Client({ name: 'viewing-plan-fixture', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL('https://fixture.invalid/api/mcp'), {
+    requestInit: { headers: { Authorization: 'Bearer ' + reader } },
+    fetch: async (request, init) => worker.fetch(new Request(request, init), env, ctx),
+  });
+  try {
+    await client.connect(transport);
+    await client.listTools();
+    const items = await client.callTool({ name: 'get_schedule_items', arguments: { limit: 2 } });
+    expect(items.isError).not.toBe(true);
+    expect(items.structuredContent).toMatchObject({
+      items: [{ mal_id: '1', episodes_per_day: 3, episodes_watched: 1 }, { mal_id: '2' }],
+      total: 3,
+      nextOffset: 2,
+    });
+    const unknownLength = await client.callTool({
+      name: 'get_schedule_items',
+      arguments: { offset: 2 },
+    });
+    expect(unknownLength.structuredContent).toMatchObject({
+      items: [{ mal_id: '4' }],
+      total: 3,
+      nextOffset: null,
+    });
+    const first = await client.callTool({ name: 'get_schedule_timeline', arguments: { limit: 2 } });
+    const secondPage = await client.callTool({
+      name: 'get_schedule_timeline',
+      arguments: { limit: 2, offset: 2 },
+    });
+    expect(first.isError).not.toBe(true);
+    expect(secondPage.isError).not.toBe(true);
+    expect(first.structuredContent).toMatchObject({
+      nextOffset: 2,
+      timeline: plan.timeline.slice(0, 2),
+      stats: plan.stats,
+    });
+    expect(first.structuredContent?.stats).toMatchObject({ total_episodes: 9, total_days: 4 });
+    expect(secondPage.structuredContent).toMatchObject({
+      nextOffset: null,
+      timeline: plan.timeline.slice(2),
+    });
+    expect(secondPage.structuredContent?.timeline).toMatchObject([
+      { day: 2, entries: [{ mal_id: '1', episode_range: [8, 8], is_final_day: true }] },
+      { day: 3, entries: [{ mal_id: '2', episode_range: [1, 2], is_final_day: true }] },
+    ]);
+  } finally {
+    await client.close();
+  }
+  expect(
+    (await call('get_schedule_timeline', { offset: 4 }, reader)).structuredContent
+  ).toMatchObject({ timeline: [], nextOffset: null });
+  expect(
+    (await call('get_schedule_timeline', { limit: 1 }, second)).structuredContent
+  ).toMatchObject({ timeline: [{ entries: [{ mal_id: '3' }] }], nextOffset: 1 });
+  expect((await call('get_schedule_items', {}, second)).structuredContent).toMatchObject({
+    items: [{ mal_id: '3' }],
+    total: 1,
+  });
+  for (const tool of ['get_schedule_items', 'get_schedule_timeline']) {
+    expect((await call(tool, {}, '')).structuredContent.error.code).toBe('unauthorized');
+  }
+});
+
+it('returns an empty viewing plan and rejects invalid schedule pagination', async () => {
+  const emptyReader = (await createApiToken('fixture-empty-plan', 'reader')).token;
+  const items = await call('get_schedule_items', {}, emptyReader);
+  expect(items.isError).not.toBe(true);
+  expect(items.structuredContent).toEqual({ items: [], total: 0, nextOffset: null });
+
+  const timeline = await call('get_schedule_timeline', {}, emptyReader);
+  expect(timeline.isError).not.toBe(true);
+  expect(timeline.structuredContent).toMatchObject({
+    timeline: [],
+    stats: { total_episodes: 0, total_days: 0 },
+    nextOffset: null,
+  });
+
+  for (const [tool, maxLimit] of [
+    ['get_schedule_items', 50],
+    ['get_schedule_timeline', 30],
+  ] as const) {
+    expect((await call(tool, { limit: maxLimit + 1 }, emptyReader)).isError).toBe(true);
+    expect((await call(tool, { offset: -1 }, emptyReader)).isError).toBe(true);
+  }
 });
 
 it('imports historical completions through the website without inventing or overwriting dates', async () => {
