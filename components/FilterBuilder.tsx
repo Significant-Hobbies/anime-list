@@ -12,7 +12,7 @@ import {
   parseAsArrayOf,
   parseAsInteger,
 } from 'nuqs';
-import { useResourceQuery as useQuery } from '@/lib/use-resource-query';
+import { useResourceQuery as useQuery, useResourceQueryCache } from '@/lib/use-resource-query';
 import type {
   FieldOptions,
   FilterActions,
@@ -36,6 +36,7 @@ import {
   DEFAULT_ANIME_PAGE_SIZE,
   DEFAULT_ANIME_SCORE_FILTER,
   defaultAnimeHiddenTags,
+  animeWatchTagsToWarm,
 } from '@/lib/animeSearchDefaults';
 import { DEFAULT_FIELD_OPTIONS, DEFAULT_FILTER_ACTIONS, filtersParser } from '@/lib/filterMetadata';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -314,21 +315,59 @@ function buildCatalogFilters({
   return [...allFilters, ...activeAdvancedFilters];
 }
 
-function animeSearchQueryKey(
-  key: string,
-  {
-    sortBy,
-    hideWatched,
-    includeWatched,
-  }: {
+type AnimeSearchRequest = {
+  filters: SearchFilter[];
+  opts: {
     sortBy?: string;
     hideWatched: string[];
     includeWatched: string[];
-  }
-) {
+    defaultPopularity: boolean;
+    airing: 'yes' | 'no' | 'any';
+    pagesize: number;
+    offset: number;
+  };
+};
+
+function animeSearchQueryKey({ filters, opts }: AnimeSearchRequest) {
+  const { sortBy, hideWatched, includeWatched } = opts;
+  const key = JSON.stringify({
+    filters,
+    opts: {
+      ...opts,
+      hideWatched: [...hideWatched].sort(),
+      includeWatched: [...includeWatched].sort(),
+    },
+  });
   return sortBy === RECOMMENDED_SORT || hideWatched.length > 0 || includeWatched.length > 0
     ? ['watchlist', 'search', key]
     : ['search', key];
+}
+
+async function loadAnimeSearch(
+  request: AnimeSearchRequest,
+  watchTags: string[],
+  signal: AbortSignal,
+  cache: ReturnType<typeof useResourceQueryCache>
+): Promise<SearchResponse> {
+  const { filters, opts } = request;
+  const warmWatchTags =
+    opts.sortBy === RECOMMENDED_SORT &&
+    opts.offset === 0 &&
+    opts.pagesize <= DEFAULT_ANIME_PAGE_SIZE &&
+    opts.includeWatched.length === 0
+      ? watchTags
+      : undefined;
+  const { watchStatusPages, ...page } = await searchAnime(
+    filters,
+    { ...opts, warmWatchTags },
+    signal
+  );
+  if (!signal.aborted) {
+    for (const { hideWatched, ...result } of watchStatusPages ?? []) {
+      cache.seed(animeSearchQueryKey({ filters, opts: { ...opts, hideWatched } }), result);
+    }
+  }
+  return page;
 }
 
 function AnimeWatchlistFilters({
@@ -485,7 +524,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   }, [selectedWatchTags, user, watchlistMode, watchlistTags]);
   const offset = (currentPage - 1) * pagesize;
 
-  const buildSearchOpts = useCallback(() => {
+  const buildSearchOpts = useCallback((): AnimeSearchRequest => {
     return {
       filters: buildCatalogFilters({
         selectedGenres,
@@ -523,18 +562,23 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   const filterKey = useMemo(() => JSON.stringify(searchRequest), [searchRequest]);
   const debouncedFilterKey = useDebouncedValue(filterKey, SEARCH_QUERY_DEBOUNCE_MS);
   const debouncedSearchRequest = useMemo(
-    () => JSON.parse(debouncedFilterKey) as ReturnType<typeof buildSearchOpts>,
+    () => JSON.parse(debouncedFilterKey) as AnimeSearchRequest,
     [debouncedFilterKey]
   );
 
+  const cache = useResourceQueryCache();
+  const cachedSelection = cache.hasFreshData(animeSearchQueryKey(searchRequest));
+  const activeRequest = cachedSelection ? searchRequest : debouncedSearchRequest;
+  const warmTags = animeWatchTagsToWarm(watchlistTags ?? []);
   const resource = useQuery<SearchResponse>({
-    queryKey: animeSearchQueryKey(debouncedFilterKey, debouncedSearchRequest.opts),
+    queryKey: animeSearchQueryKey(activeRequest),
     enabled: !loading,
-    queryFn: ({ signal }) => {
-      const { filters: f, opts } = debouncedSearchRequest;
-      return track('POST /api/search', () => searchAnime(f, opts, signal));
-    },
-    initialData: debouncedFilterKey === initialSearchKey ? initialSearchData : undefined,
+    queryFn: ({ signal }) =>
+      track('POST /api/search', () => loadAnimeSearch(activeRequest, warmTags, signal, cache)),
+    initialData:
+      (cachedSelection ? filterKey : debouncedFilterKey) === initialSearchKey
+        ? initialSearchData
+        : undefined,
     placeholderData: (prev) => prev,
   });
   const { data, isFetching } = resource;

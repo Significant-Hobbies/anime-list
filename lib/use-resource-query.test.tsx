@@ -1,10 +1,75 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useResourceQuery } from './use-resource-query';
+import { useResourceQuery, useResourceQueryCache } from './use-resource-query';
 
-vi.mock('./auth', () => ({ useAuth: () => ({ user: null }) }));
-afterEach(cleanup);
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
+vi.mock('./auth', () => ({ useAuth: () => auth }));
+afterEach(() => {
+  cleanup();
+  auth.user = null;
+});
+
+it('scopes prefetched results to their account and marks them stale after a watchlist edit', () => {
+  auth.user = { id: 'first-reader' };
+  const client = new QueryClient();
+  const queryKey = ['watchlist', 'search', 'without Done'];
+  let cache!: ReturnType<typeof useResourceQueryCache>;
+  function Prefetcher() {
+    cache = useResourceQueryCache();
+    return null;
+  }
+  const tree = (
+    <QueryClientProvider client={client}>
+      <Prefetcher />
+    </QueryClientProvider>
+  );
+  const view = render(tree);
+  act(() => cache.seed(queryKey, ['cached title']));
+  expect(cache.hasFreshData(queryKey)).toBe(true);
+  act(() => {
+    void client.invalidateQueries({ queryKey: ['watchlist'] });
+  });
+  expect(cache.hasFreshData(queryKey)).toBe(false);
+  act(() => cache.seed(queryKey, ['updated title']));
+  expect(cache.hasFreshData(queryKey)).toBe(true);
+
+  auth.user = { id: 'second-reader' };
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <Prefetcher />
+    </QueryClientProvider>
+  );
+  expect(cache.hasFreshData(queryKey)).toBe(false);
+});
+
+it('refetches an active warmed page after a watchlist edit', async () => {
+  auth.user = { id: 'reader' };
+  const queryKey = ['watchlist', 'search', 'cached variant'];
+  const fetcher = vi.fn().mockResolvedValue(['after edit']);
+  const { client, View } = setup(fetcher, true, queryKey);
+  let cache!: ReturnType<typeof useResourceQueryCache>;
+  function Prefetcher() {
+    cache = useResourceQueryCache();
+    return null;
+  }
+  const tree = (active: boolean) => (
+    <QueryClientProvider client={client}>
+      <Prefetcher />
+      {active && <View />}
+    </QueryClientProvider>
+  );
+  const view = render(tree(false));
+  act(() => cache.seed(queryKey, ['before edit']));
+  view.rerender(tree(true));
+  expect(screen.getByText('before edit')).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+  act(() => {
+    void client.invalidateQueries({ queryKey: ['watchlist'] });
+  });
+  await screen.findByText('after edit');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
 
 function setup(
   fetcher: (signal: AbortSignal) => Promise<string[]>,

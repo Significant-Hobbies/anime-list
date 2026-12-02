@@ -120,19 +120,16 @@ function sortRank(a: Rank, b: Rank) {
   return Number(b.exact) - Number(a.exact) || b.score - a.score || a.anime.mal_id - b.anime.mal_id;
 }
 
-export function rankAnimeSearch(
+export function prepareAnimeSearchRanker(
   catalog: readonly AnimeItem[],
-  filtered: AnimeItem[],
   watchlist: WatchlistData | null,
   exactTitles: ReadonlySet<string>,
   franchiseSignals: ReadonlyMap<number, number> = new Map()
 ) {
   const saved = watchlist?.anime ?? {};
-  let profile = profiles.get(catalog);
-  if (!profile) {
-    profile = catalogProfile(catalog);
-    profiles.set(catalog, profile);
-  }
+  const cached = profiles.get(catalog);
+  const profile = cached ?? catalogProfile(catalog);
+  if (!cached) profiles.set(catalog, profile);
   const observed = emptyBands();
   const engaged: AnimeItem[] = [];
   for (const id of Object.keys(saved)) {
@@ -144,31 +141,37 @@ export function rankAnimeSearch(
   const preferences = preferenceScores(profile.totals, observed);
   const today = Math.floor(Date.now() / DAY_MS) * DAY_MS;
   const year = new Date(today).getUTCFullYear();
-  const ranked: Rank[] = [];
-  for (const anime of filtered) {
-    const exact =
-      exactTitles.size > 0 &&
-      (exactTitles.has(anime.title.trim().toLowerCase()) ||
-        exactTitles.has(anime.title_english?.trim().toLowerCase() ?? ''));
-    const score =
-      publicRatingScore(anime, today, year) +
-      logTaste(profile.byId.get(anime.mal_id), preferences) +
-      (franchiseSignals.get(anime.mal_id) ?? 0) * FRANCHISE_LOG_WEIGHT;
-    ranked.push({ anime, exact, score });
-  }
-  ranked.sort(sortRank);
+  let textScore: ReturnType<typeof profile.textScore> | undefined;
 
-  // Keep this window fixed across pages, so pagination never moves candidates
-  // across the boundary when the caller requests a different offset or size.
-  if (engaged.length && ranked.length > 1) {
-    const textScore = profile.textScore(engaged);
-    const top = ranked.splice(0, RERANK_LIMIT);
-    for (const item of top) item.score += textScore(item.anime);
-    ranked.unshift(...top.sort(sortRank));
+  function rank(filtered: AnimeItem[]) {
+    const ranked: Rank[] = [];
+    for (const anime of filtered) {
+      const exact =
+        exactTitles.size > 0 &&
+        (exactTitles.has(anime.title.trim().toLowerCase()) ||
+          exactTitles.has(anime.title_english?.trim().toLowerCase() ?? ''));
+      const score =
+        publicRatingScore(anime, today, year) +
+        logTaste(profile.byId.get(anime.mal_id), preferences) +
+        (franchiseSignals.get(anime.mal_id) ?? 0) * FRANCHISE_LOG_WEIGHT;
+      ranked.push({ anime, exact, score });
+    }
+    ranked.sort(sortRank);
+
+    // Keep this window fixed across pages, so pagination never moves candidates
+    // across the boundary when the caller requests a different offset or size.
+    if (engaged.length && ranked.length > 1) {
+      const scoreText = (textScore ??= profile.textScore(engaged));
+      const top = ranked.splice(0, RERANK_LIMIT);
+      for (const item of top) item.score += scoreText(item.anime);
+      ranked.unshift(...top.sort(sortRank));
+    }
+
+    return ranked;
   }
 
   return {
-    ranked,
+    rank,
     explainMatch(anime: AnimeItem) {
       const title = profile.byId.get(anime.mal_id);
       const signals = title && preferences[title.band];
@@ -182,4 +185,20 @@ export function rankAnimeSearch(
         : undefined;
     },
   };
+}
+
+export function rankAnimeSearch(
+  catalog: readonly AnimeItem[],
+  filtered: AnimeItem[],
+  watchlist: WatchlistData | null,
+  exactTitles: ReadonlySet<string>,
+  franchiseSignals?: ReadonlyMap<number, number>
+) {
+  const { rank, explainMatch } = prepareAnimeSearchRanker(
+    catalog,
+    watchlist,
+    exactTitles,
+    franchiseSignals
+  );
+  return { ranked: rank(filtered), explainMatch };
 }

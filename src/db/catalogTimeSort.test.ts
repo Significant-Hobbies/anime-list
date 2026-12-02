@@ -71,6 +71,50 @@ afterEach(() => {
 });
 
 describe('anime discovery eligibility and franchise ranking', () => {
+  it('warms the exact Done and Delaying alternatives with one watchlist read', async () => {
+    db.exec(
+      readFileSync(
+        new URL('../../migrations/d1/0006_assistant_franchises.sql', import.meta.url),
+        'utf8'
+      )
+    );
+    db.exec(`
+      UPDATE anime_data SET score=8;
+      INSERT INTO user_tags(id,user_id,name) VALUES
+        ('done','reader','Completed'), ('defer','reader','Deferred'), ('drop','reader','Dropped');
+      INSERT INTO anime_watchlist(user_id,mal_id,tag_id) VALUES
+        ('reader','10','done'), ('reader','20','defer'), ('reader','30','drop');
+      INSERT INTO assistant_franchise_edges VALUES (10,'sequel','anime',40,'Title 40');
+    `);
+    const request = filterRequestSchema.parse({
+      filters: [],
+      sortBy: 'recommended',
+      hideWatched: ['Completed', 'Deferred', 'Dropped'],
+      warmWatchTags: ['Completed', 'Deferred'],
+    });
+    const bundled = await executeSearch({ ...request, userId: 'reader' });
+    expect(statementsRead.filter((sql) => sql.includes('JOIN user_tags ut'))).toHaveLength(1);
+    expect(bundled.watchStatusPages?.map(({ hideWatched }) => hideWatched)).toEqual([
+      ['Deferred', 'Dropped'],
+      ['Completed', 'Dropped'],
+      ['Dropped'],
+    ]);
+    for (const { hideWatched, ...page } of bundled.watchStatusPages ?? []) {
+      const direct = await executeSearch({
+        ...request,
+        hideWatched,
+        userId: 'reader',
+        warmWatchTags: undefined,
+      });
+      expect(page).toEqual({
+        totalFiltered: direct.totalFiltered,
+        filteredList: direct.filteredList,
+      });
+    }
+    const laterPage = await executeSearch({ ...request, userId: 'reader', offset: 1 });
+    expect(laterPage.watchStatusPages).toBeUndefined();
+  });
+
   it('applies the airing window and strict manual floors equally in SQL and memory', async () => {
     const now = Date.parse('2026-12-02T10:00:00Z');
     vi.spyOn(Date, 'now').mockReturnValue(now);

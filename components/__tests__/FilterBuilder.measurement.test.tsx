@@ -13,6 +13,7 @@ vi.mock('@/lib/analytics', () => ({
   trackDiscoveryEvent: fixture.trackDiscoveryEvent,
 }));
 vi.mock('@/lib/use-resource-query', () => ({
+  useResourceQueryCache: () => ({ hasFreshData: () => false, seed: vi.fn() }),
   useResourceQuery: ({ queryKey, initialData }: { queryKey: string[]; initialData?: unknown }) => {
     if (queryKey[0] === 'watchlist' && queryKey[1] === 'tags') {
       return { data: { tags: [{ id: 'tag-1', tag: 'Done', count: 1, color: '#34d399' }] } };

@@ -33,9 +33,13 @@ export interface AnimeSummary {
   volumes?: number;
 }
 
-export interface SearchResponse {
+interface AnimeSearchPage {
   totalFiltered: number;
   filteredList: AnimeSummary[];
+}
+
+export interface SearchResponse extends AnimeSearchPage {
+  watchStatusPages?: Array<AnimeSearchPage & { hideWatched: string[] }>;
 }
 
 export interface FieldOptions {

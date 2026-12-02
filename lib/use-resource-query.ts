@@ -4,12 +4,15 @@ import { useEffect, useRef } from 'react';
 import { useAuth } from './auth';
 
 const publicResources = createResourceClient();
+const RESOURCE_STALE_MS = 30_000;
+const RESOURCE_CACHE_MS = 10 * 60_000;
 type ResourceClient = ReturnType<typeof createResourceClient>;
 const caches = new WeakMap<
   QueryClient,
   {
     client: ResourceClient;
     reads: Map<string, { client: ResourceClient; key: string }>;
+    refreshes: Map<string, () => unknown>;
     writing: Set<string>;
   }
 >();
@@ -18,7 +21,12 @@ const caches = new WeakMap<
 function cacheFor(queryClient: QueryClient) {
   let cache = caches.get(queryClient);
   if (!cache) {
-    cache = { client: createResourceClient(), reads: new Map(), writing: new Set() };
+    cache = {
+      client: createResourceClient(),
+      reads: new Map(),
+      refreshes: new Map(),
+      writing: new Set(),
+    };
     caches.set(queryClient, cache);
     const current = cache;
     queryClient.getQueryCache().subscribe((event) => {
@@ -27,10 +35,13 @@ function cacheFor(queryClient: QueryClient) {
       if (event.action.type === 'invalidate') {
         // A mutation must not dedupe against a read started before its write.
         // mutate preserves the cached value and cancels the pending read.
-        if (read.client.entry(read.key).promise) {
+        const entry = read.client.entry(read.key);
+        if (entry.promise) {
           read.client.mutate(read.key, (previous: unknown) => previous);
         }
         read.client.invalidate(read.key);
+        // Seeded data can satisfy the first render before useResource has ever run its fetcher.
+        if (!entry.promise) void current.refreshes.get(event.query.queryHash)?.();
         // Resource entries own staleness; allow the next mutation to dispatch
         // another invalidation while this refresh is still pending.
         event.query.setState({ isInvalidated: false });
@@ -48,6 +59,36 @@ function isPublic(key: QueryKey) {
   return ['stats', 'search', 'fields', 'filterActions', 'changelog', 'catalogCounts'].includes(
     String(name)
   );
+}
+
+export function useResourceQueryCache() {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const cache = cacheFor(queryClient);
+  return {
+    hasFreshData(queryKey: QueryKey) {
+      const hash = hashKey(queryKey);
+      const read = cache.reads.get(hash);
+      if (!read || read.key !== `${user?.id ?? 'guest'}:${hash}`) return false;
+      const { data, updated } = read.client.entry(read.key).snapshot;
+      return data !== undefined && updated > 0 && Date.now() - updated < RESOURCE_STALE_MS;
+    },
+    seed<T>(queryKey: QueryKey, data: T) {
+      if (!user || isPublic(queryKey)) return;
+      const hash = hashKey(queryKey);
+      const key = `${user.id}:${hash}`;
+      const entry = cache.client.entry(key);
+      if (
+        entry.promise ||
+        (entry.snapshot.updated > 0 && Date.now() - entry.snapshot.updated < RESOURCE_STALE_MS)
+      )
+        return;
+      cache.reads.set(hash, { key, client: cache.client });
+      queryClient.setQueryData(queryKey, data);
+      // Schedule the same eviction as an ordinary read if this page stays unopened.
+      cache.client.subscribe(key, () => {}, RESOURCE_CACHE_MS)();
+    },
+  };
 }
 
 type Options<T> = {
@@ -87,8 +128,8 @@ export function useResourceQuery<T>(options: Options<T>) {
     {
       client,
       initialData: options.initialData,
-      staleTime: enabled ? (options.staleTime ?? 30_000) : Infinity,
-      cacheTime: 10 * 60_000,
+      staleTime: enabled ? (options.staleTime ?? RESOURCE_STALE_MS) : Infinity,
+      cacheTime: RESOURCE_CACHE_MS,
       revalidateOnFocus: false,
       isEmpty: (data) => {
         if (Array.isArray(data)) return data.length === 0;
@@ -101,6 +142,15 @@ export function useResourceQuery<T>(options: Options<T>) {
       },
     }
   );
+
+  const retry = resource.retry;
+  useEffect(() => {
+    if (!enabled) return;
+    cache.refreshes.set(hash, retry);
+    return () => {
+      if (cache.refreshes.get(hash) === retry) cache.refreshes.delete(hash);
+    };
+  }, [cache, enabled, hash, retry]);
 
   // Register even an unmounted read for prefix invalidation after a mutation.
   useEffect(() => {
