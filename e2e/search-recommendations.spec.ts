@@ -144,6 +144,49 @@ test('an explicit older season supersedes the default minimum year', async ({ pa
     });
 });
 
+test('serves Done and Delaying toggles from the first search response', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'mal_profile',
+      JSON.stringify({ id: 'reader', name: 'Reader', email: 'reader@example.com' })
+    )
+  );
+  await serveSearch(page, ['Done', 'Delaying', 'Dropped']);
+  let searches = 0;
+  const result = (id: number, name: string) => ({
+    totalFiltered: 1,
+    filteredList: [{ id, name, genres: ['Drama'], score: 8, year: 2024 }],
+  });
+  await page.route('**/api/search', (route) => {
+    searches++;
+    const request = route.request().postDataJSON();
+    if (searches !== 1 || !request.warmWatchTags) return route.fulfill({ status: 500 });
+    expect(request.warmWatchTags).toEqual(['Done', 'Delaying']);
+    return route.fulfill({
+      json: {
+        ...result(11, 'Default result'),
+        watchStatusPages: [
+          { hideWatched: ['Delaying', 'Dropped'], ...result(12, 'Done result') },
+          { hideWatched: ['Done', 'Dropped'], ...result(13, 'Delaying result') },
+          { hideWatched: ['Dropped'], ...result(14, 'Done and Delaying result') },
+        ],
+      },
+    });
+  });
+
+  await page.goto('/search');
+  await expect(page.getByRole('heading', { name: 'Default result' })).toBeVisible();
+  await page.getByRole('button', { name: 'Remove Hide Done' }).click();
+  await expect(page.getByRole('heading', { name: 'Done result', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Remove Hide Delaying' }).click();
+  await expect(page.getByRole('heading', { name: 'Done and Delaying result' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Delaying result', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Delaying', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Default result' })).toBeVisible();
+  expect(searches).toBe(1);
+});
+
 test('removing Done replaces a pending search and renders the new results', async ({ page }) => {
   await page.addInitScript(() =>
     localStorage.setItem(

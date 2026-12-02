@@ -128,6 +128,7 @@ export function searchAnime(
     defaultPopularity?: boolean;
     hideWatched?: string[];
     includeWatched?: string[];
+    warmWatchTags?: string[];
   } = {},
   signal?: AbortSignal
 ): Promise<SearchResponse> {
@@ -146,6 +147,7 @@ export function searchAnime(
         defaultPopularity: opts.defaultPopularity,
         hideWatched: opts.hideWatched ?? [],
         includeWatched: opts.includeWatched ?? [],
+        warmWatchTags: opts.warmWatchTags,
       }),
     },
     SEARCH_REQUEST_TIMEOUT_MS

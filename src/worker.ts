@@ -498,6 +498,7 @@ app.post('/api/search', optionalAuth, async (c) => {
   const response = c.json({
     totalFiltered: result.totalFiltered,
     filteredList: result.filteredList,
+    watchStatusPages: result.watchStatusPages,
   });
   response.headers.set('X-Search-Cache', 'BYPASS');
   response.headers.set('X-Search-Path', result.cachePath);

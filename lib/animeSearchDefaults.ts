@@ -37,3 +37,14 @@ export function defaultAnimeHiddenTags(tags: { tag: string }[]): string[] {
     return matches.length ? matches.map(({ tag }) => tag) : [name];
   });
 }
+
+export function animeWatchTagsToWarm(tags: { tag: string }[]): string[] {
+  return DEFAULT_HIDDEN_TAGS.slice(0, 2).map(([name, ...aliases]) => {
+    const sameName = tags.find(({ tag }) => tag.trim().toLowerCase() === name.toLowerCase());
+    return (
+      sameName?.tag ??
+      tags.find(({ tag }) => aliases.some((alias) => alias === tag.trim().toLowerCase()))?.tag ??
+      name
+    );
+  });
+}
