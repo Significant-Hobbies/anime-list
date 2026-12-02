@@ -289,6 +289,7 @@ test('series results show the first unfinished installment and earlier statuses'
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width
     );
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: test.info().outputPath(`series-${width}.png`), fullPage: true });
   }
 });
