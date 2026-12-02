@@ -112,6 +112,7 @@ export const filterRequestSchema = z
       z.union([numericFieldSchema, z.enum(['released_at', 'created_at', 'recommended'])]).optional()
     ),
     airing: airingSchema.default('any'),
+    defaultPopularity: z.boolean().optional(),
   })
   .refine((data) => !(data.hideWatched.length > 0 && data.includeWatched.length > 0), {
     message: 'Cannot use both hideWatched and includeWatched at the same time',

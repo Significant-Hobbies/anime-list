@@ -110,7 +110,7 @@ describe('buildTasteRecommendations', () => {
   });
 });
 
-it('learns from every saved title equally and excludes all statuses, even exact titles', () => {
+it('learns from every saved title equally while ranking only the supplied candidates', () => {
   const catalog = [
     anime(1, 'Favorite drama', ['Drama'], ['Strategy']),
     anime(2, 'Favorite action', ['Action'], ['Strategy']),
@@ -123,7 +123,7 @@ it('learns from every saved title equally and excludes all statuses, even exact 
   const run = (statuses: string[]) =>
     rankAnimeSearch(
       catalog,
-      catalog.slice(0, 6),
+      catalog.slice(3, 5),
       {
         user: { id: 'u1', name: 'User' },
         anime: Object.fromEntries(
@@ -173,5 +173,5 @@ it('uses synopsis similarity to rank otherwise equal recommendations', () => {
     new Set()
   );
 
-  expect(result.ranked.map(({ anime }) => anime.mal_id)).toEqual([3, 2]);
+  expect(result.ranked.map(({ anime }) => anime.mal_id)).toEqual([1, 3, 2]);
 });

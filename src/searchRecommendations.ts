@@ -5,6 +5,7 @@ import { getCatalogTime } from './utils/catalogTime';
 
 const RERANK_LIMIT = 100;
 const DAY_MS = 86_400_000;
+const FRANCHISE_LOG_WEIGHT = Math.log(1.35);
 
 type Band = { total: number; labels: Map<string, number> };
 type CatalogTitle = {
@@ -123,7 +124,8 @@ export function rankAnimeSearch(
   catalog: readonly AnimeItem[],
   filtered: AnimeItem[],
   watchlist: WatchlistData | null,
-  exactTitles: ReadonlySet<string>
+  exactTitles: ReadonlySet<string>,
+  franchiseSignals: ReadonlyMap<number, number> = new Map()
 ) {
   const saved = watchlist?.anime ?? {};
   let profile = profiles.get(catalog);
@@ -144,13 +146,14 @@ export function rankAnimeSearch(
   const year = new Date(today).getUTCFullYear();
   const ranked: Rank[] = [];
   for (const anime of filtered) {
-    if (Object.hasOwn(saved, anime.mal_id)) continue;
     const exact =
       exactTitles.size > 0 &&
       (exactTitles.has(anime.title.trim().toLowerCase()) ||
         exactTitles.has(anime.title_english?.trim().toLowerCase() ?? ''));
     const score =
-      publicRatingScore(anime, today, year) + logTaste(profile.byId.get(anime.mal_id), preferences);
+      publicRatingScore(anime, today, year) +
+      logTaste(profile.byId.get(anime.mal_id), preferences) +
+      (franchiseSignals.get(anime.mal_id) ?? 0) * FRANCHISE_LOG_WEIGHT;
     ranked.push({ anime, exact, score });
   }
   ranked.sort(sortRank);

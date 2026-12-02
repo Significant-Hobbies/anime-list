@@ -1,4 +1,8 @@
 import { trace } from '../telemetry';
+import {
+  DEFAULT_ANIME_AIRING_WEEKS,
+  DEFAULT_ANIME_MIN_MEMBERS,
+} from '../../lib/animeSearchDefaults';
 import { AnimeField, FilterAction } from '../config';
 import { filterAnimeList } from '../filterEngine';
 import { animeStore } from '../store/animeStore';
@@ -6,6 +10,10 @@ import { rankAnimeSearch } from '../searchRecommendations';
 import { getAnimeWatchlist } from '../db/watchlist';
 import { getScoreSortedList } from '../utils/statistics';
 import { getSimpleAnimeSearchPage } from '../db/animeData';
+import { animeFranchiseSignals, getAnimeFranchiseIndex } from '../animeFranchises';
+import { seriesRecommendations } from '../animeSeriesRecommendations';
+import type { AnimeSeriesContext } from '../../lib/types';
+import { getCatalogTime, type AiringWindow } from '../utils/catalogTime';
 import { hideWatchedItems, includeOnlyWatchedItems, takePage } from './helpers';
 import type { AnimeItem, AnimeSortField, Filter } from '../types/anime';
 
@@ -22,6 +30,7 @@ const toSearchAnime = (anime: {
   score?: number;
   points?: number;
   recommendationMatches?: string[];
+  series?: AnimeSeriesContext;
   title: string;
   title_english?: string;
   url: string;
@@ -39,6 +48,7 @@ const toSearchAnime = (anime: {
   score: anime.score,
   points: anime.points,
   recommendationMatches: anime.recommendationMatches,
+  series: anime.series,
   name: anime.title,
   title_english: anime.title_english,
   link: anime.url,
@@ -65,11 +75,30 @@ export interface SearchParams {
   filters: Filter[];
   sortBy: AnimeSortField | 'recommended' | undefined;
   airing: 'yes' | 'no' | 'any';
+  defaultPopularity?: boolean;
   hideWatched: string[];
   includeWatched: string[];
   pagesize: number;
   offset: number;
   userId?: string;
+}
+
+function matchesDefaultPopularity(anime: AnimeItem, isAiring: boolean, window: AiringWindow) {
+  if ((anime.members ?? 0) >= DEFAULT_ANIME_MIN_MEMBERS) return true;
+  if (!isAiring) return false;
+  const started = getCatalogTime({ aired: anime.aired }, 'released_at');
+  return started !== undefined && started >= window.earliest && started <= window.latest;
+}
+
+function filterAiring(catalog: AnimeItem[], airing: SearchParams['airing'], window?: AiringWindow) {
+  if (airing === 'any' && !window) return catalog;
+  return catalog.filter((anime) => {
+    const isAiring = anime.status?.toLowerCase() === 'currently airing';
+    return (
+      (airing === 'any' || isAiring === (airing === 'yes')) &&
+      (!window || matchesDefaultPopularity(anime, isAiring, window))
+    );
+  });
 }
 
 function prepareTitleSearch(filters: Filter[]) {
@@ -93,12 +122,17 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
   const { sortBy, airing, hideWatched, includeWatched, pagesize, offset, userId } = params;
   const { filters, exactTitles } = prepareTitleSearch(params.filters);
   const canUseD1Search = hideWatched.length === 0 && includeWatched.length === 0;
+  const now = Date.now();
+  const airingWindow = params.defaultPopularity
+    ? { earliest: now - DEFAULT_ANIME_AIRING_WEEKS * 7 * 86_400_000, latest: now }
+    : undefined;
 
   const simpleSearchPage =
     canUseD1Search && sortBy !== 'recommended'
       ? await trace(
           'db:search:simple',
-          () => getSimpleAnimeSearchPage({ filters, sortBy, airing, pagesize, offset }),
+          () =>
+            getSimpleAnimeSearchPage({ filters, sortBy, airing, airingWindow, pagesize, offset }),
           { project: 'mal-api' }
         )
       : null;
@@ -110,41 +144,13 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
       cachePath: 'd1',
     };
   }
-  // Recommended excludes every saved title, so a list-only query has no
-  // matches in this sort.
-  if (sortBy === 'recommended' && includeWatched.length) {
-    return { totalFiltered: 0, filteredList: [], cachePath: 'memory' };
-  }
-
   const catalog = await trace('db:search', () => animeStore.getAnimeList(), { project: 'mal-api' });
-  let filtered = filterAnimeList(catalog, filters);
-
-  if (airing !== 'any') {
-    filtered = filtered.filter((anime) => {
-      const isAiring = anime.status?.toLowerCase() === 'currently airing';
-      return airing === 'yes' ? isAiring : !isAiring;
-    });
-  }
+  let filtered = filterAiring(filterAnimeList(catalog, filters), airing, airingWindow);
 
   const watchlist =
     userId && (sortBy === 'recommended' || includeWatched.length || hideWatched.length)
       ? await getAnimeWatchlist(userId)
       : null;
-  if (sortBy === 'recommended') {
-    const { ranked, explainMatch } = rankAnimeSearch(catalog, filtered, watchlist, exactTitles);
-    return {
-      totalFiltered: ranked.length,
-      filteredList: takePage(ranked, pagesize, offset).map(({ anime, score }) =>
-        toSearchAnime({
-          ...anime,
-          points: Math.exp(score),
-          recommendationMatches: explainMatch(anime),
-        })
-      ),
-      cachePath: 'memory',
-    };
-  }
-
   if (watchlist) {
     const { filter, statuses } = includeWatched.length
       ? { filter: includeOnlyWatchedItems, statuses: includeWatched }
@@ -155,6 +161,38 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
       async () => watchlist,
       (list) => list.anime
     );
+  }
+
+  if (sortBy === 'recommended') {
+    if (!filtered.length) return { totalFiltered: 0, filteredList: [], cachePath: 'memory' };
+    const franchiseIndex = await getAnimeFranchiseIndex(catalog);
+    const { ranked, explainMatch } = rankAnimeSearch(
+      catalog,
+      filtered,
+      watchlist,
+      exactTitles,
+      animeFranchiseSignals(franchiseIndex, watchlist)
+    );
+    const { groups, present } = seriesRecommendations(
+      ranked,
+      franchiseIndex,
+      watchlist,
+      exactTitles.size === 0 && includeWatched.length === 0
+    );
+    return {
+      totalFiltered: groups.length,
+      filteredList: takePage(groups, pagesize, offset)
+        .map(present)
+        .map(({ anime, score, series }) =>
+          toSearchAnime({
+            ...anime,
+            points: Math.exp(score),
+            recommendationMatches: explainMatch(anime),
+            series,
+          })
+        ),
+      cachePath: 'memory',
+    };
   }
 
   const sorted = getScoreSortedList(filtered, filters, sortBy, pagesize + offset);

@@ -96,7 +96,7 @@ const TOOLS: ToolDef[] = [
   {
     name: 'search_anime',
     description:
-      'Search and page through the anime catalog. With a connected account, "recommended" ranks titles outside your watchlist. Use another sort with includeWatched to browse your saved titles. Returns filteredList and pageInfo. Follow nextCall to continue.',
+      'Search and page through the anime catalog. With a connected account, "recommended" ranks titles using your watchlist. Use hideWatched or includeWatched to filter by saved status with any sort. Returns filteredList and pageInfo. Follow nextCall to continue.',
     method: 'POST',
     path: '/api/search',
     auth: false,
@@ -107,9 +107,7 @@ const TOOLS: ToolDef[] = [
         .array(watchTagSchema)
         .max(30)
         .optional()
-        .describe(
-          'Exclude entries with these watch statuses. Recommended already hides all saved titles.'
-        ),
+        .describe('Exclude entries with these watch statuses. An empty list excludes no statuses.'),
       includeWatched: z
         .array(watchTagSchema)
         .nonempty()

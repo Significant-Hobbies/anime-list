@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { DEFAULT_WATCH_TAGS, resolveTagColor } from '@/lib/watchStatus';
 import { getAnimeDetailHref } from '@/lib/utils';
 import { getAnimeDetailLinkState } from '@/lib/searchReturnTo';
+import AnimeRecommendationDetails from './AnimeRecommendationDetails';
 
 export default function AnimeCard({
   anime,
@@ -210,11 +211,6 @@ export default function AnimeCard({
               {memberLabel && <span>{memberLabel}</span>}
             </p>
           </div>
-          {!!anime.recommendationMatches?.length && (
-            <p className="text-xs text-primary">
-              Matches your taste: {anime.recommendationMatches.join(', ')}
-            </p>
-          )}
         </div>
         <a
           href={anime.link}
@@ -226,6 +222,12 @@ export default function AnimeCard({
           <ExternalLink className="h-4 w-4" />
         </a>
       </div>
+
+      <AnimeRecommendationDetails
+        matches={anime.recommendationMatches}
+        series={anime.series}
+        state={detailLinkState}
+      />
 
       {/* Add to watchlist - top right on hover */}
       {user && (

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAllAnime, getSimpleAnimeSearchPage } from './animeData';
 import { getAllManga } from './mangaData';
 import { setDbClient, type DatabaseStatement } from './client';
@@ -10,9 +10,12 @@ import { getScoreSortedList } from '../utils/statistics';
 import { filterRequestSchema } from '../validators/animeFilters';
 import { mangaFilterRequestSchema } from '../validators/mangaFilters';
 import { mangaStore } from '../store/mangaStore';
+import { animeStore } from '../store/animeStore';
+import { executeSearch } from '../controllers/searchController';
 import { registerMangaRoutes } from '../worker/mangaRoutes';
 
 let db: DatabaseSync;
+let statementsRead: string[];
 const rows = [
   [10, '2026-01-01T09:00:00Z', '2026-11-11 09:00:00', 2026],
   [20, '2026-10-01T09:00:00Z', '2026-11-11 08:00:00', 2026],
@@ -25,6 +28,7 @@ const rows = [
 
 beforeEach(() => {
   db = new DatabaseSync(':memory:');
+  statementsRead = [];
   db.exec(readFileSync(new URL('../../migrations/d1/0001_initial.sql', import.meta.url), 'utf8'));
   db.exec(
     readFileSync(
@@ -50,6 +54,7 @@ beforeEach(() => {
   }
   const execute = async (statement: DatabaseStatement) => {
     const { sql, args = [] } = typeof statement === 'string' ? { sql: statement } : statement;
+    statementsRead.push(sql);
     return {
       rows: db.prepare(sql).all(...(args as (string | number | null)[])),
       rowsAffected: 0,
@@ -59,8 +64,194 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  animeStore.clearStore();
   mangaStore.clearStore();
   db.close();
+});
+
+describe('anime discovery eligibility and franchise ranking', () => {
+  it('applies the airing window and strict manual floors equally in SQL and memory', async () => {
+    const now = Date.parse('2026-12-02T10:00:00Z');
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    db.exec('UPDATE anime_data SET score=8, year=2026, members=50000');
+    const setTitle = db.prepare(
+      'UPDATE anime_data SET status=?, aired_from=?, members=? WHERE mal_id=?'
+    );
+    const earliest = now - 84 * 86_400_000;
+    setTitle.run('Finished Airing', '2026-06-01', 125_000, 10);
+    setTitle.run('Currently Airing', '2026-11-04', 50_000, 20);
+    setTitle.run('Currently Airing', new Date(earliest).toISOString(), 50_000, 30);
+    setTitle.run('Currently Airing', new Date(earliest - 1).toISOString(), 50_000, 40);
+    setTitle.run('Currently Airing', null, 50_000, 50);
+    setTitle.run('Finished Airing', '2026-11-05', 50_000, 60);
+    setTitle.run('Currently Airing', '2026-12-05', 50_000, 70);
+
+    const request = filterRequestSchema.parse({ filters: [], defaultPopularity: true });
+    const ids = (result: Awaited<ReturnType<typeof executeSearch>>) =>
+      result.filteredList.map((item) => item.id).sort((a, b) => a - b);
+    for (const sortBy of ['score', undefined] as const) {
+      const defaults = await executeSearch({ ...request, sortBy });
+      expect(defaults.cachePath).toBe(sortBy ? 'd1' : 'memory');
+      expect(ids(defaults)).toEqual([10, 20, 30]);
+      expect(ids(await executeSearch({ ...request, sortBy, airing: 'yes' }))).toEqual([20, 30]);
+      const manual = filterRequestSchema.parse({
+        sortBy,
+        filters: [{ field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 100_000 }],
+      });
+      expect(ids(await executeSearch(manual))).toEqual([10]);
+    }
+  });
+
+  it('applies confirmed links for each account with one catalog read across concurrent searches', async () => {
+    db.exec(
+      readFileSync(
+        new URL('../../migrations/d1/0006_assistant_franchises.sql', import.meta.url),
+        'utf8'
+      )
+    );
+    db.exec(`
+      UPDATE anime_data SET score=8, year=2024, aired_from=NULL;
+      INSERT INTO user_tags(id,user_id,name) VALUES ('a-done','alice','Completed'), ('a-drop','alice','Dropped');
+      INSERT INTO anime_watchlist(user_id,mal_id,tag_id) VALUES ('alice','10','a-done'), ('alice','20','a-drop');
+      INSERT INTO assistant_franchise_edges VALUES
+        (30,'prequel','anime',10,'Done title'),
+        (10,'sequel','anime',30,'Linked title'),
+        (10,'side story','anime',50,'Mixed signals'),
+        (20,'side story','anime',50,'Mixed signals'),
+        (20,'sequel','anime',60,'Dropped sequel'),
+        (10,'character','anime',70,'Unrelated crossover'),
+        (10,'source','manga',40,'Unrelated manga');
+    `);
+    const request = filterRequestSchema.parse({
+      filters: [],
+      sortBy: 'recommended',
+      hideWatched: ['Completed', 'Dropped'],
+    });
+    const search = (userId: string) => executeSearch({ ...request, userId });
+    const ids = (result: Awaited<ReturnType<typeof search>>) =>
+      result.filteredList.map((item) => item.id);
+    const results = await Promise.all([search('alice'), search('alice'), search('bob')]);
+    expect(ids(results[0])).toEqual([30, 40, 50, 70, 60]);
+    expect(ids(results[1])).toEqual(ids(results[0]));
+    expect(ids(results[2])).toEqual([10, 20, 40, 50, 70]);
+    const points = results[0].filteredList.map(({ points }) => points!);
+    expect(points[0] / points[1]).toBeCloseTo(1.35);
+    expect(points[4] / points[1]).toBeCloseTo(1 / 1.35);
+    db.exec("UPDATE anime_watchlist SET tag_id='a-drop' WHERE mal_id='10' AND user_id='alice'");
+    expect(ids(await search('alice'))).toEqual([40, 70, 30, 50, 60]);
+    expect(
+      statementsRead.filter((sql) => sql.includes('FROM assistant_franchise_member_edges'))
+    ).toHaveLength(1);
+  });
+  it('keeps one result per sequel chain and guides viewing without relaxing the filters', async () => {
+    db.exec(
+      readFileSync(
+        new URL('../../migrations/d1/0006_assistant_franchises.sql', import.meta.url),
+        'utf8'
+      )
+    );
+    db.exec(`
+      UPDATE anime_data SET score=7 WHERE mal_id IN (10,20,30,40);
+      UPDATE anime_data SET score=8 WHERE mal_id=20;
+      UPDATE anime_data SET score=9 WHERE mal_id=30;
+      DELETE FROM anime_data WHERE mal_id IN (50,60,70);
+      INSERT INTO user_tags(id,user_id,name) VALUES ('done','reader','Done'), ('watching','reader','Watching');
+      INSERT INTO assistant_franchise_edges VALUES
+        (10,'sequel','anime',20,'Title 20'),
+        (20,'sequel','anime',30,'Title 30'),
+        (30,'prequel','anime',10,'Title 10'),
+        (30,'side story','anime',40,'Title 40');
+    `);
+    const request = filterRequestSchema.parse({ filters: [], sortBy: 'recommended', pagesize: 1 });
+    const search = (overrides: Partial<Parameters<typeof executeSearch>[0]> = {}) =>
+      executeSearch({ ...request, userId: 'reader', ...overrides });
+
+    const initial = await search();
+    expect(initial).toMatchObject({
+      totalFiltered: 2,
+      filteredList: [
+        {
+          id: 10,
+          series: {
+            earlier: [],
+            matching: expect.arrayContaining([
+              expect.objectContaining({ id: 20, title: 'Title 20' }),
+              expect.objectContaining({ id: 30, title: 'Title 30' }),
+            ]),
+          },
+        },
+      ],
+    });
+    expect(await search({ offset: 1 })).toMatchObject({
+      totalFiltered: 2,
+      filteredList: [{ id: 40 }],
+    });
+
+    const latestFilter = filterRequestSchema.parse({
+      filters: [{ field: 'title', action: 'CONTAINS', value: 'Title 30' }],
+    }).filters;
+    expect(await search({ filters: latestFilter })).toMatchObject({
+      totalFiltered: 1,
+      filteredList: [
+        {
+          id: 30,
+          series: {
+            earlier: [{ id: 10 }, { id: 20 }],
+            watchFirst: { id: 10, title: 'Title 10' },
+          },
+        },
+      ],
+    });
+
+    db.exec(
+      "INSERT INTO anime_watchlist(user_id,mal_id,tag_id) VALUES ('reader','10','done'), ('reader','20','watching')"
+    );
+    expect(await search({ hideWatched: ['Done'] })).toMatchObject({
+      totalFiltered: 2,
+      filteredList: [{ id: 20, series: { earlier: [{ id: 10, watchStatus: 'Done' }] } }],
+    });
+    expect(await search({ filters: latestFilter })).toMatchObject({
+      filteredList: [
+        {
+          id: 30,
+          series: {
+            earlier: [
+              { id: 10, watchStatus: 'Done' },
+              { id: 20, watchStatus: 'Watching' },
+            ],
+            watchFirst: { id: 20, title: 'Title 20', watchStatus: 'Watching' },
+          },
+        },
+      ],
+    });
+    db.exec("UPDATE anime_watchlist SET tag_id='done' WHERE mal_id='20'");
+    const next = await search();
+    expect(next).toMatchObject({
+      filteredList: [
+        {
+          id: 30,
+          series: {
+            earlier: [
+              { id: 10, watchStatus: 'Done' },
+              { id: 20, watchStatus: 'Done' },
+            ],
+          },
+        },
+      ],
+    });
+    expect(next.filteredList[0].series?.watchFirst).toBeUndefined();
+    expect(await search({ includeWatched: ['Done'], pagesize: 10 })).toMatchObject({
+      totalFiltered: 2,
+      filteredList: expect.arrayContaining([
+        expect.objectContaining({ id: 10 }),
+        expect.objectContaining({ id: 20 }),
+      ]),
+    });
+    expect(
+      statementsRead.filter((sql) => sql.includes('FROM assistant_franchise_member_edges'))
+    ).toHaveLength(1);
+  });
 });
 
 describe('catalog time sorting', () => {

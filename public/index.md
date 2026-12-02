@@ -84,7 +84,7 @@ Search, stats, and the taste quiz are public. Sign in to keep a watchlist and se
 
 How many titles does Anime List cover?
 
-The unfiltered anime and manga totals below come from our retained catalog, rather than the full MyAnimeList catalog. Search defaults to anime with at least 100,000 members; remove that filter to include lesser-known titles.
+The counts reflect titles in our retained catalog. Search defaults to anime with at least 100,000 members and includes newly airing titles during their first 12 weeks. Remove the popularity filter to browse all member counts.
 
 Is it free?
 

@@ -125,6 +125,7 @@ export function searchAnime(
     offset?: number;
     sortBy?: string;
     airing?: 'yes' | 'no' | 'any';
+    defaultPopularity?: boolean;
     hideWatched?: string[];
     includeWatched?: string[];
   } = {},
@@ -142,6 +143,7 @@ export function searchAnime(
         offset: opts.offset ?? 0,
         sortBy: opts.sortBy,
         airing: opts.airing ?? 'any',
+        defaultPopularity: opts.defaultPopularity,
         hideWatched: opts.hideWatched ?? [],
         includeWatched: opts.includeWatched ?? [],
       }),

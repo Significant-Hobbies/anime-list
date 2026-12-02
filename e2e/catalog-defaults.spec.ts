@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { getCatalogTime } from '../src/utils/catalogTime';
+import { DEFAULT_ANIME_AIRING_WEEKS } from '../lib/animeSearchDefaults';
 
 // Local D1 must retain the checked-in catalog; never run against production.
 const origin = process.env.E2E_BASE_URL;
@@ -10,11 +12,28 @@ const anime = JSON.parse(
 const manga = JSON.parse(
   readFileSync(new URL('../cleaned_manga_data.json', import.meta.url), 'utf8')
 );
-const animeRows = Object.values(anime) as { members: number; score: number; year: number }[];
+const animeRows = Object.values(anime) as {
+  aired?: { from: string };
+  status?: string;
+  members: number;
+  score: number;
+  year: number;
+}[];
 const animeTotal = animeRows.length;
 const mangaTotal = Object.values(manga).length;
 const defaultAnimeRows = animeRows.filter((row) => row.score >= 7 && row.year >= 2020);
-const popularTotal = defaultAnimeRows.filter((row) => row.members >= 100_000).length;
+const now = Date.now();
+const earliest = now - DEFAULT_ANIME_AIRING_WEEKS * 7 * 86_400_000;
+const popularTotal = defaultAnimeRows.filter(({ aired, members, status }) => {
+  if (members >= 100_000) return true;
+  const started = getCatalogTime({ aired }, 'released_at');
+  return (
+    status?.toLowerCase() === 'currently airing' &&
+    started !== undefined &&
+    started >= earliest &&
+    started <= now
+  );
+}).length;
 const qualityTotal = defaultAnimeRows.length;
 
 if (!localRun)
@@ -69,7 +88,7 @@ for (const width of [390, 768, 1440]) {
     const countsResponse = await request.get('http://localhost:8787/api/catalog/counts');
     expect(await countsResponse.json()).toEqual({ anime: animeTotal, manga: mangaTotal });
     await page.goto('/search');
-    const chip = page.getByRole('button', { name: 'Remove 100k+ members', exact: true });
+    const chip = page.getByRole('button', { name: 'Remove 100k+ or newly airing', exact: true });
     await expect(chip).toBeVisible();
     await expect(
       page.getByText(

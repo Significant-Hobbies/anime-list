@@ -13,7 +13,13 @@ import {
   parseAsInteger,
 } from 'nuqs';
 import { useResourceQuery as useQuery } from '@/lib/use-resource-query';
-import type { SearchFilter, SearchResponse, WatchlistTag } from '@/lib/types';
+import type {
+  FieldOptions,
+  FilterActions,
+  SearchFilter,
+  SearchResponse,
+  WatchlistTag,
+} from '@/lib/types';
 import {
   getFields,
   getFilterActions,
@@ -25,7 +31,8 @@ import { useAuth } from '@/lib/auth';
 import { trackCoreAction, trackDiscoveryEvent } from '@/lib/analytics';
 import {
   DEFAULT_ANIME_ADVANCED_FILTERS,
-  DEFAULT_ANIME_MIN_MEMBERS,
+  DEFAULT_ANIME_AIRING_WEEKS,
+  DEFAULT_ANIME_MEMBERS_FILTER,
   DEFAULT_ANIME_PAGE_SIZE,
   DEFAULT_ANIME_SCORE_FILTER,
   defaultAnimeHiddenTags,
@@ -136,7 +143,10 @@ function formatFilterChip(filter: SearchFilter): string {
   return `${field} ${op} ${value}`;
 }
 
-function AnimeCatalogCount({ totalFiltered }: { totalFiltered?: number }) {
+function AnimeCatalogCount(props: { totalFiltered?: number; recommended: boolean }) {
+  const { totalFiltered, recommended } = props;
+  const noun = recommended ? 'result' : 'anime title';
+  const suffix = totalFiltered === 1 ? '' : 's';
   const { data: catalogCounts } = useQuery({
     queryKey: ['catalogCounts'],
     queryFn: ({ signal }) => getCatalogCounts(signal),
@@ -147,7 +157,7 @@ function AnimeCatalogCount({ totalFiltered }: { totalFiltered?: number }) {
       {totalFiltered === undefined ? (
         <Skeleton className="h-5 w-24" />
       ) : (
-        `${totalFiltered.toLocaleString()} matching anime titles`
+        `${totalFiltered.toLocaleString()} matching ${noun}${suffix}`
       )}
       {catalogCounts &&
         ` · ${catalogCounts.anime.toLocaleString()} anime in the unfiltered catalog`}
@@ -159,18 +169,100 @@ const PUBLIC_ANIME_SORT_OPTIONS = ANIME_SORT_OPTIONS.filter(
   ({ value }) => value !== RECOMMENDED_SORT
 );
 
-function useAnimeSearchSort(
-  signedIn: boolean,
-  watchlistMode: 'hide' | 'show',
-  selectedTags: string[] | null
-) {
+function useAnimeSearchSort(signedIn: boolean) {
   const [selected, setSortBy] = useQueryState('sort', parseAsString);
-  const showOnlySelected = watchlistMode === 'show' && Boolean(selectedTags?.length);
-  const sortOptions =
-    signedIn && !showOnlySelected ? ANIME_SORT_OPTIONS : PUBLIC_ANIME_SORT_OPTIONS;
+  const sortOptions = signedIn ? ANIME_SORT_OPTIONS : PUBLIC_ANIME_SORT_OPTIONS;
   const sort =
     sortOptions.find(({ value }) => value === normalizeTimeSort(selected ?? '')) ?? sortOptions[0];
   return { sort, sortOptions, setSortBy };
+}
+
+const DEFAULT_POPULARITY_VALUE = 'default';
+const DEFAULT_POPULARITY_LABEL = '100k+ or newly airing';
+const CUSTOM_POPULARITY_VALUE = 'custom';
+const ANIME_POPULARITY_OPTIONS = [
+  { value: DEFAULT_POPULARITY_VALUE, label: DEFAULT_POPULARITY_LABEL },
+  ...POPULARITY_PRESETS.map(({ value, label }) => ({ value: String(value), label })),
+];
+
+function resolvePopularity(minMembers: number | null, filters: SearchFilter[]) {
+  const hasMemberFilter = filters.some(({ field }) => field === 'members');
+  const isDefault = minMembers === null && !hasMemberFilter;
+  const minimum = Math.max(0, minMembers ?? 0);
+  const value = isDefault
+    ? DEFAULT_POPULARITY_VALUE
+    : minimum === 0 && hasMemberFilter
+      ? CUSTOM_POPULARITY_VALUE
+      : String(minimum);
+  const preset = ANIME_POPULARITY_OPTIONS.find((option) => option.value === value);
+  const label =
+    preset?.label ??
+    (value === CUSTOM_POPULARITY_VALUE
+      ? 'Custom members filter'
+      : `${minimum.toLocaleString()}+ members`);
+  const options = preset
+    ? ANIME_POPULARITY_OPTIONS
+    : [...ANIME_POPULARITY_OPTIONS, { value, label }];
+  const filter = isDefault
+    ? DEFAULT_ANIME_MEMBERS_FILTER
+    : minimum > 0
+      ? { ...DEFAULT_ANIME_MEMBERS_FILTER, value: minimum }
+      : null;
+  return { isDefault, value, label, options, filter };
+}
+
+type FilterEditor = {
+  onChange: (index: number, filter: SearchFilter) => void;
+  onRemove: (index: number) => void;
+};
+
+function AnimeAdvancedFilters(
+  props: FilterEditor & {
+    actions: FilterActions;
+    fields: FieldOptions;
+    filters: SearchFilter[];
+    onAdd: () => void;
+    popularity: FilterEditor & ReturnType<typeof resolvePopularity>;
+  }
+) {
+  const { actions, fields, filters, onAdd, onChange, onRemove, popularity } = props;
+  const rows = popularity.filter ? [popularity.filter, ...filters] : filters;
+  const firstCustomRow = Number(Boolean(popularity.filter));
+  return (
+    <div className="space-y-3 border-t border-border bg-muted/20 px-4 py-4">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium text-foreground">Advanced filters</p>
+        <button
+          type="button"
+          onClick={onAdd}
+          className="text-sm font-medium text-primary hover:text-primary/80"
+        >
+          Add filter
+        </button>
+      </div>
+      {rows.map((filter, rowIndex) => {
+        const isPopularity = rowIndex < firstCustomRow;
+        return (
+          <div className="space-y-1" key={rowIndex}>
+            <FilterRow
+              filter={filter}
+              index={Math.max(0, rowIndex - firstCustomRow)}
+              fields={fields}
+              actions={actions}
+              onChange={isPopularity ? popularity.onChange : onChange}
+              onRemove={isPopularity ? popularity.onRemove : onRemove}
+            />
+            {isPopularity && popularity.isDefault && (
+              <p className="px-1 text-xs text-muted-foreground">
+                Airing titles in their first {DEFAULT_ANIME_AIRING_WEEKS} weeks can have fewer
+                members.
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function buildCatalogFilters({
@@ -254,10 +346,7 @@ function AnimeWatchlistFilters({
 }) {
   if (!tags?.length) return null;
   return (
-    <FilterSection label="List">
-      <p className="mb-2 text-xs text-muted-foreground">
-        Choose which watchlist tags to hide or show. An empty selection applies no tag filter.
-      </p>
+    <FilterSection label="Watchlist status">
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedControl
           value={mode}
@@ -312,10 +401,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     'season',
     parseAsString.withDefault('any')
   );
-  const [minMembers, setMinMembers] = useQueryState(
-    'min',
-    parseAsInteger.withDefault(DEFAULT_ANIME_MIN_MEMBERS)
-  );
+  const [minMembers, setMinMembers] = useQueryState('min', parseAsInteger);
   const [airing, setAiring] = useQueryState(
     'airing',
     parseAsStringLiteral(['yes', 'no', 'any'] as const).withDefault('any')
@@ -329,11 +415,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     'wm',
     parseAsStringLiteral(['hide', 'show'] as const).withDefault('hide')
   );
-  const { sort, sortOptions, setSortBy } = useAnimeSearchSort(
-    !!user,
-    watchlistMode,
-    selectedWatchTags
-  );
+  const { sort, sortOptions, setSortBy } = useAnimeSearchSort(!!user);
   const [pagesize, setPagesize] = useQueryState(
     'pagesize',
     parseAsInteger.withDefault(DEFAULT_ANIME_PAGE_SIZE)
@@ -348,6 +430,8 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     () => normalizedFilters.filter(isFilterValuePresent),
     [normalizedFilters]
   );
+  const popularity = resolvePopularity(minMembers, activeAdvancedFilters);
+  const defaultPopularity = popularity.isDefault;
 
   const [inputValue, setInputValue] = useState(searchText);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(null);
@@ -366,9 +450,9 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     }, 300);
   };
 
-  // Open whenever any custom filter row exists (even one with an empty value),
-  // so reloading a URL with in-progress rows doesn't hide them.
-  const [showAdvanced, setShowAdvanced] = useState(() => !!customFilters?.length);
+  const [showAdvanced, setShowAdvanced] = useState(
+    () => filters.length > 0 || Boolean(popularity.filter)
+  );
   const resetPage = () => {
     if (currentPage !== 1) setCurrentPage(1);
   };
@@ -406,7 +490,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
       filters: buildCatalogFilters({
         selectedGenres,
         searchText,
-        minMembers,
+        minMembers: minMembers ?? 0,
         seasonOption,
         activeAdvancedFilters,
       }),
@@ -415,6 +499,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
         offset,
         sortBy: sort.value === RELEVANCE_SORT_VALUE ? undefined : sort.value,
         airing,
+        defaultPopularity,
         hideWatched: watchlistMode === 'hide' ? watchTags : [],
         includeWatched: watchlistMode === 'show' ? watchTags : [],
       },
@@ -425,6 +510,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     offset,
     sort,
     airing,
+    defaultPopularity,
     selectedGenres,
     seasonOption,
     searchText,
@@ -486,6 +572,24 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     resetPage();
   };
 
+  const removePopularityFilter = () => {
+    setMinMembers(0);
+    resetPage();
+  };
+
+  const updatePopularityFilter = (_index: number, filter: SearchFilter) => {
+    setMinMembers(0);
+    setFilters((prev) => [normalizeFilter(filter), ...(prev ?? filters)]);
+    resetPage();
+  };
+
+  const changePopularityPreset = (value: string) => {
+    if (value === CUSTOM_POPULARITY_VALUE) return;
+    setMinMembers(value === DEFAULT_POPULARITY_VALUE ? null : Number(value));
+    setFilters((prev) => prev?.filter(({ field }) => field !== 'members') ?? null);
+    resetPage();
+  };
+
   const clearAll = () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     setInputValue('');
@@ -503,15 +607,6 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     setCurrentPage(1);
   };
 
-  const popularityOptions = useMemo(
-    () =>
-      POPULARITY_PRESETS.map((p) => ({
-        value: String(p.value),
-        label: p.label,
-      })),
-    []
-  );
-
   const seasonSelectOptions = useMemo(
     () => [
       { value: 'any', label: 'Any season' },
@@ -521,16 +616,12 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   );
 
   const selectedSeasonLabel = seasonSelectOptions.find((o) => o.value === selectedSeason)?.label;
-  const popularityLabel =
-    POPULARITY_PRESETS.find((p) => p.value === minMembers)?.label ??
-    `${minMembers.toLocaleString()}+ members`;
-
   const hasActiveChips =
     searchText.trim().length > 0 ||
     selectedGenres.length > 0 ||
     selectedSeason !== 'any' ||
     airing !== 'any' ||
-    minMembers > 0 ||
+    Boolean(popularity.filter) ||
     activeAdvancedFilters.length > 0 ||
     watchTags.length > 0;
 
@@ -543,7 +634,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
       <h1 className="text-2xl font-bold tracking-tight text-foreground">Anime search</h1>
 
       <DiscoverPanel className="bg-card/80">
-        <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:flex lg:items-end [&>:first-child]:col-span-full">
+        <div className="grid grid-cols-1 gap-3 p-4 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] md:grid-cols-3 lg:flex lg:items-end [&>:first-child]:col-span-full">
           <DiscoverSearchInput
             value={inputValue}
             onChange={handleInputChange}
@@ -557,7 +648,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
               resetPage();
             }}
             options={sortOptions}
-            className="col-span-full min-w-0 sm:col-span-1 lg:min-w-[140px]"
+            className="col-span-full min-w-0 md:col-span-1 lg:min-w-[140px]"
           />
           <DiscoverSelect
             label="Season"
@@ -571,18 +662,15 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
           />
           <DiscoverSelect
             label="Popularity"
-            value={String(minMembers)}
-            onValueChange={(value) => {
-              setMinMembers(Number(value));
-              resetPage();
-            }}
-            options={popularityOptions}
+            value={popularity.value}
+            onValueChange={changePopularityPreset}
+            options={popularity.options}
             className="min-w-0 lg:min-w-[160px]"
           />
           <div className="col-span-full flex gap-2 lg:pb-0.5">
             <DiscoverToggleButton
               active={showAdvanced}
-              count={activeAdvancedFilters.length}
+              count={activeAdvancedFilters.length + Number(Boolean(popularity.filter))}
               onClick={() => setShowAdvanced(!showAdvanced)}
             />
             <DiscoverClearButton onClick={clearAll} />
@@ -605,7 +693,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
             />
           </FilterSection>
 
-          {showAdvanced && (
+          {user && (
             <AnimeWatchlistFilters
               tags={watchlistTags}
               selectedTags={watchTags}
@@ -620,37 +708,19 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
         </div>
 
         {showAdvanced && (
-          <div className="space-y-3 border-t border-border bg-muted/20 px-4 py-4">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-foreground">Custom filters</p>
-              <button
-                type="button"
-                onClick={addFilter}
-                className="text-sm font-medium text-primary hover:text-primary/80"
-              >
-                Add filter
-              </button>
-            </div>
-            {filters.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No custom filters yet. Add one to narrow by score, type, themes, and more.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {filters.map((_filter, i) => (
-                  <FilterRow
-                    key={i}
-                    filter={normalizedFilters[i]}
-                    index={i}
-                    fields={fields}
-                    actions={actions}
-                    onChange={updateFilter}
-                    onRemove={removeFilter}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
+          <AnimeAdvancedFilters
+            actions={actions}
+            fields={fields}
+            filters={normalizedFilters}
+            onAdd={addFilter}
+            onChange={updateFilter}
+            onRemove={removeFilter}
+            popularity={{
+              ...popularity,
+              onChange: updatePopularityFilter,
+              onRemove: removePopularityFilter,
+            }}
+          />
         )}
 
         {hasActiveChips && (
@@ -686,14 +756,8 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
                 }}
               />
             )}
-            {minMembers > 0 && popularityLabel && (
-              <ActiveFilterChip
-                label={popularityLabel}
-                onRemove={() => {
-                  setMinMembers(0);
-                  resetPage();
-                }}
-              />
+            {popularity.filter && (
+              <ActiveFilterChip label={popularity.label} onRemove={removePopularityFilter} />
             )}
             {normalizedFilters.map(
               (filter, i) =>
@@ -718,14 +782,16 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
       {sort.value === RECOMMENDED_SORT && (
         <p className="text-sm text-muted-foreground">
-          Recommended ranks new titles by rating, vote count, release date, and similarity to your
-          watchlist. Your saved titles shape genre and theme preferences. Only titles outside your
-          list appear.
+          Recommended uses rating, votes, release date, and your watchlist to rank titles. Links to
+          completed anime raise a title’s rank. Links to dropped anime lower it.
         </p>
       )}
 
       <div className="flex min-h-5 flex-wrap items-center gap-3">
-        <AnimeCatalogCount totalFiltered={data?.totalFiltered} />
+        <AnimeCatalogCount
+          totalFiltered={data?.totalFiltered}
+          recommended={sort.value === RECOMMENDED_SORT}
+        />
         <RefreshIndicator active={isFetching} label="Updating anime results" />
       </div>
       <RequestActivity label="Search API activity" entries={entries} />

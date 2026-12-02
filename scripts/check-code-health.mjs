@@ -15,13 +15,13 @@ const sourceExtensions = new Set(['.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx'])
 const baselines = {
   complexity: {
     violations: 11,
-    maxCcn: 41,
+    maxCcn: 39,
     maxLength: 480,
     maxParams: 8,
   },
   duplication: {
-    clones: 37,
-    duplicatedLines: 566,
+    clones: 36,
+    duplicatedLines: 535,
   },
   unused: {
     files: 0,

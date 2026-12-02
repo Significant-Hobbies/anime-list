@@ -5,6 +5,7 @@ async function serveSearch(page: Page, tags: string[] = []) {
     sortBy: string;
     offset: number;
     filters: unknown[];
+    defaultPopularity?: boolean;
     hideWatched: string[];
     includeWatched: string[];
   }[] = [];
@@ -18,7 +19,7 @@ async function serveSearch(page: Page, tags: string[] = []) {
     if (path === '/api/search') {
       const request = route.request().postDataJSON();
       searches.push(request);
-      const id = request.offset + (added && request.sortBy === 'recommended' ? 2 : 1);
+      const id = request.offset + (added && request.hideWatched.includes('Done') ? 2 : 1);
       return route.fulfill({
         json: {
           totalFiltered: 3,
@@ -68,16 +69,44 @@ test('search defaults apply across signed-in sorts and Clear all survives reload
     .toMatchObject({
       sortBy: 'recommended',
       filters: expect.arrayContaining([score, year]),
+      defaultPopularity: true,
       hideWatched,
     });
   await expect(page.getByRole('button', { name: 'Remove Score ≥ 7' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove Year ≥ 2020' })).toBeVisible();
+  for (const value of ['100000', '7', '2020']) {
+    await expect(page.locator(`input[type="number"][value="${value}"]`)).toBeVisible();
+  }
+  await page.getByRole('button', { name: /More filters/i }).click();
+  await expect(page.getByText('Watchlist status', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Done', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await page.getByRole('button', { name: 'Remove Hide Done' }).click();
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      sortBy: 'recommended',
+      hideWatched: ['Deferred', 'Dropped'],
+    });
+  await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText(
+    'Recommended for you'
+  );
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Done', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  );
 
   await page.getByRole('combobox', { name: 'Sort', exact: true }).click();
   await page.getByRole('option', { name: 'Score', exact: true }).click();
-  await expect.poll(() => searches.at(-1)).toMatchObject({ sortBy: 'score', hideWatched });
-  await page.getByRole('button', { name: 'Remove Hide Done' }).click();
-  await expect.poll(() => searches.at(-1)?.hideWatched).toEqual(['Deferred', 'Dropped']);
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      sortBy: 'score',
+      hideWatched: ['Deferred', 'Dropped'],
+    });
 
   await page.getByRole('button', { name: 'Clear all', exact: true }).click();
   await expect.poll(() => searches.at(-1)).toMatchObject({ filters: [], hideWatched: [] });
@@ -87,11 +116,13 @@ test('search defaults apply across signed-in sorts and Clear all survives reload
   expect(searches.at(-1)).toMatchObject({ filters: [], hideWatched: [] });
 
   await page.goto('/search?sort=recommended&wm=show&wt=Watching');
-  await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText('Score');
+  await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText(
+    'Recommended for you'
+  );
   await expect
     .poll(() => searches.at(-1))
     .toMatchObject({
-      sortBy: 'score',
+      sortBy: 'recommended',
       hideWatched: [],
       includeWatched: ['Watching'],
     });
@@ -104,12 +135,182 @@ test('an explicit older season supersedes the default minimum year', async ({ pa
     .poll(() => searches.at(-1))
     .toMatchObject({
       filters: [
-        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 100000 },
         { field: 'season', action: 'EQUALS', value: 'spring' },
         { field: 'year', action: 'EQUALS', value: 2019 },
         { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
       ],
+      defaultPopularity: true,
       hideWatched: [],
+    });
+});
+
+test('removing Done replaces a pending search and renders the new results', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'mal_profile',
+      JSON.stringify({ id: 'reader', name: 'Reader', email: 'reader@example.com' })
+    )
+  );
+  await serveSearch(page, ['Done', 'Delaying', 'Dropped']);
+  const heldPage = Promise.withResolvers<void>();
+  await page.route('**/api/search', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.hideWatched.includes('Done')) {
+      if (body.offset === 0) return route.fallback();
+      await heldPage.promise;
+      // The client drops this request once the filter changes.
+      return route.abort().catch(() => {});
+    }
+    return route.fulfill({
+      json: {
+        totalFiltered: 1,
+        filteredList: [
+          { id: 42, name: 'Completed title', genres: ['Drama'], score: 8, year: 2024 },
+        ],
+      },
+    });
+  });
+  try {
+    await page.goto('/search?pagesize=1');
+    await expect(page.getByRole('heading', { name: 'Result 1 (recommended)' })).toBeVisible();
+    await page.getByText('Search API activity', { exact: false }).click();
+    const activity = page.locator('details').filter({ hasText: 'Search API activity' });
+    await page.getByRole('button', { name: 'Next →' }).click();
+    await expect(activity.getByText('Pending', { exact: true })).toBeVisible();
+    const replacement = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/search') &&
+        !response.request().postDataJSON().hideWatched.includes('Done')
+    );
+    await page.getByRole('button', { name: 'Remove Hide Done' }).click();
+    const response = await replacement;
+    expect(response.status()).toBe(200);
+    expect(response.request().postDataJSON()).toMatchObject({
+      sortBy: 'recommended',
+      hideWatched: ['Delaying', 'Dropped'],
+      offset: 0,
+    });
+    await expect(page.getByRole('heading', { name: 'Completed title' })).toBeVisible();
+    await expect(activity.getByRole('listitem').first()).toContainText(/Completed · \d+ ms/);
+    await expect(activity.getByText(/Canceled · \d+ ms/)).toBeVisible();
+    await expect(activity.getByText('Pending', { exact: true })).toHaveCount(0);
+  } finally {
+    heldPage.resolve();
+  }
+});
+
+test('a manually selected member minimum stays strict and can be removed', async ({ page }) => {
+  const searches = await serveSearch(page);
+  await page.goto('/search');
+  const popularity = page.getByRole('combobox', { name: 'Popularity', exact: true });
+  await expect(popularity).toHaveText('100k+ or newly airing');
+  await popularity.click();
+  await page.getByRole('option', { name: '100k+ members', exact: true }).click();
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      defaultPopularity: false,
+      filters: expect.arrayContaining([
+        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 100000 },
+      ]),
+    });
+  await expect(page).toHaveURL(/min=100000/);
+  await page.getByRole('button', { name: 'Remove 100k+ members', exact: true }).click();
+  await expect(page).toHaveURL(/min=0/);
+  await expect
+    .poll(() => searches.at(-1)?.filters)
+    .not.toContainEqual({
+      field: 'members',
+      action: 'GREATER_THAN_OR_EQUALS',
+      value: 100000,
+    });
+});
+
+test('keeps full season and popularity labels visible on narrow screens', async ({ page }) => {
+  await serveSearch(page);
+  await page.goto('/search?season=summer-2019');
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  for (const width of [320, 375, 420, 480, 640, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    const season = page.getByRole('combobox', { name: 'Season', exact: true });
+    const popularity = page.getByRole('combobox', { name: 'Popularity', exact: true });
+    await expect(season).toHaveText('Summer 2019');
+    await expect(popularity).toHaveText('100k+ or newly airing');
+    for (const trigger of [season, popularity]) {
+      const value = trigger.locator('[data-slot="select-value"]');
+      const { scrollWidth, clientWidth } = await value.evaluate((element) => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      }));
+      expect(
+        scrollWidth,
+        `Expected ${await trigger.innerText()} to fit at ${width}px`
+      ).toBeLessThanOrEqual(clientWidth);
+    }
+  }
+});
+
+test('editing the member floor retains focus and a popularity preset replaces it', async ({
+  page,
+}) => {
+  const searches = await serveSearch(page);
+  await page.goto('/search');
+  const memberValue = page.getByRole('spinbutton').first();
+  await expect(memberValue).toHaveValue('100000');
+  await memberValue.fill('4');
+  await expect(memberValue).toBeFocused();
+  await memberValue.pressSequentially('0000');
+  await expect(memberValue).toHaveValue('40000');
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      defaultPopularity: false,
+      filters: [
+        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 40000 },
+        { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
+        { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 },
+      ],
+    });
+  const popularity = page.getByRole('combobox', { name: 'Popularity', exact: true });
+  await expect(popularity).toHaveText('Custom members filter');
+  await popularity.click();
+  await page.getByRole('option', { name: '50k+ members' }).click();
+  await expect
+    .poll(() =>
+      searches.at(-1)?.filters.filter((filter) => (filter as { field: string }).field === 'members')
+    )
+    .toEqual([{ field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 50000 }]);
+  await memberValue.fill('');
+  await expect(memberValue).toBeFocused();
+  await memberValue.pressSequentially('25000');
+  await expect(memberValue).toHaveValue('25000');
+  await expect(popularity).toHaveText('Custom members filter');
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      defaultPopularity: false,
+      filters: [
+        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 25000 },
+        { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
+        { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 },
+      ],
+    });
+  await expect(memberValue).toBeFocused();
+  await popularity.click();
+  await page.getByRole('option', { name: '100k+ or newly airing' }).click();
+  await expect(popularity).toHaveText('100k+ or newly airing');
+  await expect(page).not.toHaveURL(/[?&]min=/);
+  const beforeReload = searches.length;
+  await page.reload();
+  await expect.poll(() => searches.length).toBeGreaterThan(beforeReload);
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      defaultPopularity: true,
+      filters: [
+        { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
+        { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 },
+      ],
     });
 });
 
@@ -128,7 +329,7 @@ test('signed-in anime search combines recommendation order with filters and pagi
   await expect(sort).toHaveText('Recommended for you');
   await expect(page.getByRole('heading', { name: 'Result 1 (recommended)' })).toBeVisible();
   await expect(page.getByText('Matches your taste: Drama, Strategy')).toBeVisible();
-  await expect(page.getByText(/only titles outside your list appear/i)).toBeVisible();
+  await expect(page.getByText(/Links to completed anime raise/i)).toBeVisible();
   await page.getByRole('button', { name: 'Drama', exact: true }).click();
   await expect
     .poll(() => searches.at(-1)?.filters)
@@ -160,7 +361,7 @@ test('signed-in anime search combines recommendation order with filters and pagi
     await page.screenshot({ path: test.info().outputPath(`search-${width}.png`) });
   }
   await page.getByRole('button', { name: 'Add to watchlist' }).click();
-  await page.getByRole('button', { name: 'Watching', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Result 2 (recommended)' })).toBeVisible();
 });
 
@@ -173,6 +374,67 @@ test('a guest opening a personalized search URL gets public score order', async 
   await sort.click();
   await expect(page.getByRole('option', { name: 'Recommended for you' })).toHaveCount(0);
   expect(searches.every((request) => request.sortBy === 'score')).toBe(true);
+});
+
+test('series results show the first unfinished installment and earlier statuses', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'mal_profile',
+      JSON.stringify({ id: 'reader', name: 'Reader', email: 'reader@example.com' })
+    )
+  );
+  await serveSearch(page, ['Done', 'Delaying', 'Dropped']);
+  const first = { id: 32182, title: 'Mob Psycho 100', inCatalog: true, watchStatus: 'Done' };
+  const second = {
+    id: 37510,
+    title: 'Mob Psycho 100 II',
+    inCatalog: true,
+    watchStatus: 'Watching',
+  };
+  await page.route('**/api/search', (route) =>
+    route.fulfill({
+      json: {
+        totalFiltered: 1,
+        filteredList: [
+          {
+            id: 50172,
+            name: 'Mob Psycho 100 III',
+            genres: ['Action'],
+            score: 8.8,
+            year: 2022,
+            members: 650000,
+            link: 'https://myanimelist.net/anime/50172',
+            series: { earlier: [first, second], matching: [], watchFirst: second },
+          },
+        ],
+      },
+    })
+  );
+  await page.goto('/search');
+  await expect(page.getByRole('heading', { name: 'Mob Psycho 100 III' })).toBeVisible();
+  const guidance = page.getByText('Watch first', { exact: false });
+  await expect(guidance.getByRole('link')).toHaveAttribute('href', '/anime/37510');
+  await page.getByText('Series installments', { exact: true }).click();
+  for (const [title, status] of [
+    [first.title, first.watchStatus],
+    [second.title, second.watchStatus],
+  ]) {
+    const installment = page.getByRole('listitem').filter({
+      has: page.getByRole('link', { name: title, exact: true }),
+    });
+    await expect(installment.getByText(`· ${status}`, { exact: true })).toBeVisible();
+  }
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 1100 });
+    await expect(guidance).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    );
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: test.info().outputPath(`series-${width}.png`), fullPage: true });
+  }
 });
 
 test('search activity shows a pending request, its HTTP failure and a successful retry', async ({
