@@ -33,7 +33,7 @@ export interface AnimeSummary {
   volumes?: number;
 }
 
-export interface AnimeSearchPage {
+interface AnimeSearchPage {
   totalFiltered: number;
   filteredList: AnimeSummary[];
 }
