@@ -634,7 +634,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
       <h1 className="text-2xl font-bold tracking-tight text-foreground">Anime search</h1>
 
       <DiscoverPanel className="bg-card/80">
-        <div className="grid grid-cols-1 gap-3 p-4 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)] lg:flex lg:items-end [&>:first-child]:col-span-full">
+        <div className="grid grid-cols-1 gap-3 p-4 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] md:grid-cols-3 lg:flex lg:items-end [&>:first-child]:col-span-full">
           <DiscoverSearchInput
             value={inputValue}
             onChange={handleInputChange}
@@ -648,7 +648,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
               resetPage();
             }}
             options={sortOptions}
-            className="col-span-full min-w-0 sm:col-span-1 lg:min-w-[140px]"
+            className="col-span-full min-w-0 md:col-span-1 lg:min-w-[140px]"
           />
           <DiscoverSelect
             label="Season"

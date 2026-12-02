@@ -175,7 +175,7 @@ test('keeps full season and popularity labels visible on narrow screens', async 
   await serveSearch(page);
   await page.goto('/search?season=summer-2019');
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  for (const width of [320, 375, 420, 480, 640]) {
+  for (const width of [320, 375, 420, 480, 640, 768]) {
     await page.setViewportSize({ width, height: 900 });
     const season = page.getByRole('combobox', { name: 'Season', exact: true });
     const popularity = page.getByRole('combobox', { name: 'Popularity', exact: true });
