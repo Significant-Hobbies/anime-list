@@ -228,10 +228,13 @@ test('editing the member floor retains focus and a popularity preset replaces it
     .poll(() => searches.at(-1))
     .toMatchObject({
       defaultPopularity: false,
-      filters: expect.arrayContaining([
+      filters: [
         { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 25000 },
-      ]),
+        { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
+        { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 },
+      ],
     });
+  await expect(memberValue).toBeFocused();
   await popularity.click();
   await page.getByRole('option', { name: '100k+ or newly airing' }).click();
   await expect(popularity).toHaveText('100k+ or newly airing');
