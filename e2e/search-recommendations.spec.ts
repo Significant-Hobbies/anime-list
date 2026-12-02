@@ -5,6 +5,7 @@ async function serveSearch(page: Page, tags: string[] = []) {
     sortBy: string;
     offset: number;
     filters: unknown[];
+    defaultPopularity?: boolean;
     hideWatched: string[];
     includeWatched: string[];
   }[] = [];
@@ -18,7 +19,7 @@ async function serveSearch(page: Page, tags: string[] = []) {
     if (path === '/api/search') {
       const request = route.request().postDataJSON();
       searches.push(request);
-      const id = request.offset + (added && request.sortBy === 'recommended' ? 2 : 1);
+      const id = request.offset + (added && request.hideWatched.includes('Done') ? 2 : 1);
       return route.fulfill({
         json: {
           totalFiltered: 3,
@@ -68,16 +69,44 @@ test('search defaults apply across signed-in sorts and Clear all survives reload
     .toMatchObject({
       sortBy: 'recommended',
       filters: expect.arrayContaining([score, year]),
+      defaultPopularity: true,
       hideWatched,
     });
   await expect(page.getByRole('button', { name: 'Remove Score ≥ 7' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove Year ≥ 2020' })).toBeVisible();
+  for (const value of ['100000', '7', '2020']) {
+    await expect(page.locator(`input[type="number"][value="${value}"]`)).toBeVisible();
+  }
+  await page.getByRole('button', { name: /More filters/i }).click();
+  await expect(page.getByText('Watchlist status', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Done', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await page.getByRole('button', { name: 'Remove Hide Done' }).click();
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      sortBy: 'recommended',
+      hideWatched: ['Deferred', 'Dropped'],
+    });
+  await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText(
+    'Recommended for you'
+  );
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Done', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  );
 
   await page.getByRole('combobox', { name: 'Sort', exact: true }).click();
   await page.getByRole('option', { name: 'Score', exact: true }).click();
-  await expect.poll(() => searches.at(-1)).toMatchObject({ sortBy: 'score', hideWatched });
-  await page.getByRole('button', { name: 'Remove Hide Done' }).click();
-  await expect.poll(() => searches.at(-1)?.hideWatched).toEqual(['Deferred', 'Dropped']);
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      sortBy: 'score',
+      hideWatched: ['Deferred', 'Dropped'],
+    });
 
   await page.getByRole('button', { name: 'Clear all', exact: true }).click();
   await expect.poll(() => searches.at(-1)).toMatchObject({ filters: [], hideWatched: [] });
@@ -87,11 +116,13 @@ test('search defaults apply across signed-in sorts and Clear all survives reload
   expect(searches.at(-1)).toMatchObject({ filters: [], hideWatched: [] });
 
   await page.goto('/search?sort=recommended&wm=show&wt=Watching');
-  await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText('Score');
+  await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText(
+    'Recommended for you'
+  );
   await expect
     .poll(() => searches.at(-1))
     .toMatchObject({
-      sortBy: 'score',
+      sortBy: 'recommended',
       hideWatched: [],
       includeWatched: ['Watching'],
     });
@@ -104,12 +135,39 @@ test('an explicit older season supersedes the default minimum year', async ({ pa
     .poll(() => searches.at(-1))
     .toMatchObject({
       filters: [
-        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 100000 },
         { field: 'season', action: 'EQUALS', value: 'spring' },
         { field: 'year', action: 'EQUALS', value: 2019 },
         { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
       ],
+      defaultPopularity: true,
       hideWatched: [],
+    });
+});
+
+test('a manually selected member minimum stays strict and can be removed', async ({ page }) => {
+  const searches = await serveSearch(page);
+  await page.goto('/search');
+  const popularity = page.getByRole('combobox', { name: 'Popularity', exact: true });
+  await expect(popularity).toHaveText('100k+ or newly airing');
+  await popularity.click();
+  await page.getByRole('option', { name: '100k+ members', exact: true }).click();
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      defaultPopularity: false,
+      filters: expect.arrayContaining([
+        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 100000 },
+      ]),
+    });
+  await expect(page).toHaveURL(/min=100000/);
+  await page.getByRole('button', { name: 'Remove 100k+ members', exact: true }).click();
+  await expect(page).toHaveURL(/min=0/);
+  await expect
+    .poll(() => searches.at(-1)?.filters)
+    .not.toContainEqual({
+      field: 'members',
+      action: 'GREATER_THAN_OR_EQUALS',
+      value: 100000,
     });
 });
 
@@ -128,7 +186,7 @@ test('signed-in anime search combines recommendation order with filters and pagi
   await expect(sort).toHaveText('Recommended for you');
   await expect(page.getByRole('heading', { name: 'Result 1 (recommended)' })).toBeVisible();
   await expect(page.getByText('Matches your taste: Drama, Strategy')).toBeVisible();
-  await expect(page.getByText(/only titles outside your list appear/i)).toBeVisible();
+  await expect(page.getByText(/Links to completed anime raise/i)).toBeVisible();
   await page.getByRole('button', { name: 'Drama', exact: true }).click();
   await expect
     .poll(() => searches.at(-1)?.filters)
@@ -160,7 +218,7 @@ test('signed-in anime search combines recommendation order with filters and pagi
     await page.screenshot({ path: test.info().outputPath(`search-${width}.png`) });
   }
   await page.getByRole('button', { name: 'Add to watchlist' }).click();
-  await page.getByRole('button', { name: 'Watching', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Result 2 (recommended)' })).toBeVisible();
 });
 

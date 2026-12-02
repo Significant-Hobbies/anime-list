@@ -2,6 +2,7 @@ import type { SearchFilter } from './types';
 
 export const DEFAULT_ANIME_PAGE_SIZE = 40;
 export const DEFAULT_ANIME_MIN_MEMBERS = 100_000;
+export const DEFAULT_ANIME_AIRING_WEEKS = 12;
 export const DEFAULT_ANIME_MIN_SCORE = 7;
 export const DEFAULT_ANIME_MIN_YEAR = 2020;
 
@@ -9,6 +10,12 @@ export const DEFAULT_ANIME_SCORE_FILTER: SearchFilter = {
   field: 'score',
   action: 'GREATER_THAN_OR_EQUALS',
   value: DEFAULT_ANIME_MIN_SCORE,
+};
+
+export const DEFAULT_ANIME_MEMBERS_FILTER: SearchFilter = {
+  field: 'members',
+  action: 'GREATER_THAN_OR_EQUALS',
+  value: DEFAULT_ANIME_MIN_MEMBERS,
 };
 
 export const DEFAULT_ANIME_ADVANCED_FILTERS: SearchFilter[] = [

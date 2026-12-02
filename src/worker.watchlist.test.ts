@@ -200,6 +200,10 @@ class FakeD1 {
       return { results: [], meta: { changes: 1 } };
     }
 
+    if (normalized.endsWith('FROM assistant_franchise_member_edges')) {
+      return { results: [], meta: { changes: 0 } };
+    }
+
     throw new Error(`FakeD1 received an unhandled statement: ${normalized}`);
   }
 }
@@ -500,7 +504,7 @@ describe('watchlist handlers', () => {
     );
   });
 
-  it('ranks eligible titles before paginating and keeps list-only filters available in Score', async () => {
+  it('ranks eligible titles before paginating and supports list-only recommendations', async () => {
     db = new FakeD1([
       animeRow(1, { year: 2000, genres: '{"Drama":1}' }),
       animeRow(2, { genres: '{"Action":1}', score: 9 }),
@@ -546,7 +550,7 @@ describe('watchlist handlers', () => {
     expect(publicOrder.filteredList[0]).not.toHaveProperty('recommendationMatches');
     expect(
       await (await search(alice, 0, { filters: [], includeWatched: ['Completed'] })).json()
-    ).toMatchObject({ totalFiltered: 0, filteredList: [] });
+    ).toMatchObject({ totalFiltered: 1, filteredList: [{ id: 1 }] });
     expect(
       await (
         await search(alice, 0, { filters: [], sortBy: 'score', includeWatched: ['Completed'] })
@@ -554,7 +558,7 @@ describe('watchlist handlers', () => {
     ).toMatchObject({ totalFiltered: 1, filteredList: [{ id: 1 }] });
   });
 
-  it('excludes saved titles from Recommended even for an exact query', async () => {
+  it('only hides a saved exact match while its status filter is selected', async () => {
     db = new FakeD1([
       animeRow(1, { title: 'ナルト', title_english: 'Naruto', genres: '{"Action":1}', score: 7 }),
       animeRow(2, { title: 'Naruto: Shippuden', genres: '{"Action":1}', score: 9 }),
@@ -579,11 +583,11 @@ describe('watchlist handlers', () => {
       return response.json();
     };
     expect(await search(0)).toMatchObject({
-      totalFiltered: 2,
-      filteredList: [{ id: 2 }],
+      totalFiltered: 3,
+      filteredList: [{ id: 1 }],
     });
-    expect(await search(1)).toMatchObject({ totalFiltered: 2, filteredList: [{ id: 3 }] });
-    expect(await search(2)).toMatchObject({ totalFiltered: 2, filteredList: [] });
+    expect(await search(1)).toMatchObject({ totalFiltered: 3, filteredList: [{ id: 2 }] });
+    expect(await search(2)).toMatchObject({ totalFiltered: 3, filteredList: [{ id: 3 }] });
     expect(await search(0, ['Completed'], 'score')).toMatchObject({
       totalFiltered: 2,
       filteredList: [{ id: 2 }],

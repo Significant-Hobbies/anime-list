@@ -4,6 +4,16 @@ import type {
   AnimeRelation,
   AnimeRecommendation,
 } from '../types/animeDetail';
+export async function getAnimeFranchiseEdges() {
+  const { rows } = await getDb().execute({
+    sql: `SELECT source_id, target_id, relation FROM assistant_franchise_member_edges`,
+  });
+  return rows.map(({ source_id, target_id, relation }) => ({
+    sourceId: Number(source_id),
+    targetId: Number(target_id),
+    relation: String(relation),
+  }));
+}
 
 export interface AnimeDetailCacheRecords {
   relations: AnimeDetailCacheRecord<AnimeRelation> | null;

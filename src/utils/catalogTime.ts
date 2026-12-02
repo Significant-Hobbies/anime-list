@@ -31,10 +31,14 @@ export const getCatalogTime = (item: CatalogTimes, field: TimeSortField): number
     : undefined;
 };
 
+export type AiringWindow = { earliest: number; latest: number };
+
 const timestampSql = (column: string): string =>
   `CAST(ROUND((julianday(${column}) - 2440587.5) * 86400000) AS INTEGER)`;
 
+export const ANIME_AIR_DATE_SQL = timestampSql('aired_from');
+
 export const ANIME_TIME_SORT_SQL: Record<TimeSortField, string> = {
   created_at: timestampSql('created_at'),
-  released_at: `COALESCE(${timestampSql('aired_from')}, CASE WHEN year BETWEEN 1 AND 9999 THEN ${timestampSql("printf('%04d-01-01', year)")} END)`,
+  released_at: `COALESCE(${ANIME_AIR_DATE_SQL}, CASE WHEN year BETWEEN 1 AND 9999 THEN ${timestampSql("printf('%04d-01-01', year)")} END)`,
 };

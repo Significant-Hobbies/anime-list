@@ -1,9 +1,16 @@
 import { catalogIdentity, catalogWithNames, metadataStatements } from './catalogTitleMetadata';
+import { DEFAULT_ANIME_MIN_MEMBERS } from '../../lib/animeSearchDefaults';
 import { getDb } from './client';
 import type { AnimeItem, BaseAnimeItem } from '../types/anime';
 import { AnimeField, FilterAction } from '../config';
 import type { AnimeSortField, ArrayField, Filter, NumericField, StringField } from '../types/anime';
-import { ANIME_TIME_SORT_SQL, getCatalogTime, isTimeSortField } from '../utils/catalogTime';
+import {
+  ANIME_AIR_DATE_SQL,
+  ANIME_TIME_SORT_SQL,
+  type AiringWindow,
+  getCatalogTime,
+  isTimeSortField,
+} from '../utils/catalogTime';
 
 const mapBaseAnimeRow = (row: Record<string, unknown>): BaseAnimeItem => ({
   ...catalogIdentity(row),
@@ -366,7 +373,8 @@ function appendAiringFilter(airing: 'yes' | 'no' | 'any', whereParts: string[]):
 
 export function buildAnimeSearchWhere(
   filters: Filter[],
-  airing: 'yes' | 'no' | 'any'
+  airing: 'yes' | 'no' | 'any',
+  airingWindow?: AiringWindow
 ): SearchWhere | null {
   const whereParts: string[] = [];
   const args: Array<string | number> = [];
@@ -380,6 +388,12 @@ export function buildAnimeSearchWhere(
   }
 
   appendAiringFilter(airing, whereParts);
+  if (airingWindow) {
+    whereParts.push(
+      `(members >= ? OR (lower(status) = 'currently airing' AND ${ANIME_AIR_DATE_SQL} BETWEEN ? AND ?))`
+    );
+    args.push(DEFAULT_ANIME_MIN_MEMBERS, airingWindow.earliest, airingWindow.latest);
+  }
 
   return {
     whereClause: whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '',
@@ -391,12 +405,14 @@ export async function getSimpleAnimeSearchPage({
   filters,
   sortBy,
   airing,
+  airingWindow,
   pagesize,
   offset,
 }: {
   filters: Filter[];
   sortBy?: AnimeSortField;
   airing: 'yes' | 'no' | 'any';
+  airingWindow?: AiringWindow;
   pagesize: number;
   offset: number;
 }): Promise<{ totalFiltered: number; page: Array<AnimeItem & { points: number }> } | null> {
@@ -407,7 +423,7 @@ export async function getSimpleAnimeSearchPage({
     : NUMERIC_COLUMN_BY_FIELD[sortBy];
   if (!sortColumn) return null;
 
-  const searchWhere = buildAnimeSearchWhere(filters, airing);
+  const searchWhere = buildAnimeSearchWhere(filters, airing, airingWindow);
   if (!searchWhere) return null;
   const { whereClause, args } = searchWhere;
   const db = getDb();

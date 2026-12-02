@@ -48,7 +48,7 @@ const FAQ = [
   },
   {
     q: 'How many titles does Anime List cover?',
-    a: 'The unfiltered anime and manga totals below come from our retained catalog, rather than the full MyAnimeList catalog. Search defaults to anime with at least 100,000 members; remove that filter to include lesser-known titles.',
+    a: 'The counts reflect titles in our retained catalog. Search defaults to anime with at least 100,000 members and includes newly airing titles during their first 12 weeks. Remove the popularity filter to browse all member counts.',
   },
   {
     q: 'Is it free?',

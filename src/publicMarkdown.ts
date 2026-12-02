@@ -1,6 +1,7 @@
 import { PRODUCTION_API_URL } from '../lib/apiConfig';
 import {
   DEFAULT_ANIME_ADVANCED_FILTERS,
+  DEFAULT_ANIME_AIRING_WEEKS,
   DEFAULT_ANIME_MIN_MEMBERS,
   DEFAULT_ANIME_MIN_SCORE,
   DEFAULT_ANIME_MIN_YEAR,
@@ -146,14 +147,14 @@ function searchEntry(entry: PublicRecord, kind: string) {
 }
 
 async function searchMarkdown(kind: 'anime' | 'manga') {
-  const min = kind === 'anime' ? DEFAULT_ANIME_MIN_MEMBERS : 50_000;
-  const defaults = kind === 'anime' ? DEFAULT_ANIME_ADVANCED_FILTERS : [];
-  const minimums =
-    kind === 'anime'
-      ? `, score ${DEFAULT_ANIME_MIN_SCORE}+, released ${DEFAULT_ANIME_MIN_YEAR} or later`
-      : '';
-  const data = await publicJson(kind === 'anime' ? '/search' : '/manga/search', {
-    filters: [{ field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: min }, ...defaults],
+  const anime = kind === 'anime';
+  const minimums = anime
+    ? `score ${DEFAULT_ANIME_MIN_SCORE}+, released ${DEFAULT_ANIME_MIN_YEAR} or later, and at least ${DEFAULT_ANIME_MIN_MEMBERS} members or airing within the first ${DEFAULT_ANIME_AIRING_WEEKS} weeks`
+    : 'at least 50000 members';
+  const data = await publicJson(anime ? '/search' : '/manga/search', {
+    ...(anime
+      ? { filters: DEFAULT_ANIME_ADVANCED_FILTERS, defaultPopularity: true }
+      : { filters: [{ field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 50_000 }] }),
     pagesize: DEFAULT_ANIME_PAGE_SIZE,
     offset: 0,
     sortBy: 'score',
@@ -163,7 +164,7 @@ async function searchMarkdown(kind: 'anime' | 'manga') {
   });
   if (!Array.isArray(data.filteredList) || typeof data.totalFiltered !== 'number')
     throw new Error('Invalid public search');
-  return `\n## Default public results\n\n${data.totalFiltered} matching titles; first ${DEFAULT_ANIME_PAGE_SIZE}, sorted by score, at least ${min} members${minimums}. Query parameters and personal filters are excluded.\n\n${data.filteredList.map((entry: PublicRecord) => searchEntry(entry, kind)).join('\n')}`;
+  return `\n## Default public results\n\n${data.totalFiltered} matching titles. The first ${DEFAULT_ANIME_PAGE_SIZE} are sorted by score. Filters require ${minimums}. Query parameters and personal filters are excluded.\n\n${data.filteredList.map((entry: PublicRecord) => searchEntry(entry, kind)).join('\n')}`;
 }
 
 export async function renderPublicMarkdown(path: string, assets?: Fetcher) {
