@@ -179,21 +179,36 @@ function useAnimeSearchSort(signedIn: boolean) {
 
 const DEFAULT_POPULARITY_VALUE = 'default';
 const DEFAULT_POPULARITY_LABEL = '100k+ or newly airing';
+const CUSTOM_POPULARITY_VALUE = 'custom';
 const ANIME_POPULARITY_OPTIONS = [
   { value: DEFAULT_POPULARITY_VALUE, label: DEFAULT_POPULARITY_LABEL },
   ...POPULARITY_PRESETS.map(({ value, label }) => ({ value: String(value), label })),
 ];
 
 function resolvePopularity(minMembers: number | null, filters: SearchFilter[]) {
-  const isDefault = minMembers === null && !filters.some(({ field }) => field === 'members');
-  const value = isDefault ? DEFAULT_POPULARITY_VALUE : String(minMembers ?? 0);
+  const hasMemberFilter = filters.some(({ field }) => field === 'members');
+  const isDefault = minMembers === null && !hasMemberFilter;
+  const minimum = Math.max(0, minMembers ?? 0);
+  const value = isDefault
+    ? DEFAULT_POPULARITY_VALUE
+    : minimum === 0 && hasMemberFilter
+      ? CUSTOM_POPULARITY_VALUE
+      : String(minimum);
+  const preset = ANIME_POPULARITY_OPTIONS.find((option) => option.value === value);
   const label =
-    ANIME_POPULARITY_OPTIONS.find((option) => option.value === value)?.label ??
-    `${minMembers?.toLocaleString()}+ members`;
-  if (isDefault) return { isDefault, value, label, filter: DEFAULT_ANIME_MEMBERS_FILTER };
-  const filter =
-    minMembers && minMembers > 0 ? { ...DEFAULT_ANIME_MEMBERS_FILTER, value: minMembers } : null;
-  return { isDefault, value, label, filter };
+    preset?.label ??
+    (value === CUSTOM_POPULARITY_VALUE
+      ? 'Custom members filter'
+      : `${minimum.toLocaleString()}+ members`);
+  const options = preset
+    ? ANIME_POPULARITY_OPTIONS
+    : [...ANIME_POPULARITY_OPTIONS, { value, label }];
+  const filter = isDefault
+    ? DEFAULT_ANIME_MEMBERS_FILTER
+    : minimum > 0
+      ? { ...DEFAULT_ANIME_MEMBERS_FILTER, value: minimum }
+      : null;
+  return { isDefault, value, label, options, filter };
 }
 
 type FilterEditor = {
@@ -211,6 +226,8 @@ function AnimeAdvancedFilters(
   }
 ) {
   const { actions, fields, filters, onAdd, onChange, onRemove, popularity } = props;
+  const rows = popularity.filter ? [popularity.filter, ...filters] : filters;
+  const firstCustomRow = Number(Boolean(popularity.filter));
   return (
     <div className="space-y-3 border-t border-border bg-muted/20 px-4 py-4">
       <div className="flex items-center justify-between">
@@ -223,35 +240,27 @@ function AnimeAdvancedFilters(
           Add filter
         </button>
       </div>
-      {popularity.filter && (
-        <div className="space-y-1">
-          <FilterRow
-            filter={popularity.filter}
-            index={0}
-            fields={fields}
-            actions={actions}
-            onChange={popularity.onChange}
-            onRemove={popularity.onRemove}
-          />
-          {popularity.isDefault && (
-            <p className="px-1 text-xs text-muted-foreground">
-              Airing titles in their first {DEFAULT_ANIME_AIRING_WEEKS} weeks can have fewer
-              members.
-            </p>
-          )}
-        </div>
-      )}
-      {filters.map((filter, i) => (
-        <FilterRow
-          key={i}
-          filter={filter}
-          index={i}
-          fields={fields}
-          actions={actions}
-          onChange={onChange}
-          onRemove={onRemove}
-        />
-      ))}
+      {rows.map((filter, rowIndex) => {
+        const isPopularity = rowIndex < firstCustomRow;
+        return (
+          <div className="space-y-1" key={rowIndex}>
+            <FilterRow
+              filter={filter}
+              index={Math.max(0, rowIndex - firstCustomRow)}
+              fields={fields}
+              actions={actions}
+              onChange={isPopularity ? popularity.onChange : onChange}
+              onRemove={isPopularity ? popularity.onRemove : onRemove}
+            />
+            {isPopularity && popularity.isDefault && (
+              <p className="px-1 text-xs text-muted-foreground">
+                Airing titles in their first {DEFAULT_ANIME_AIRING_WEEKS} weeks can have fewer
+                members.
+              </p>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -570,7 +579,14 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
   const updatePopularityFilter = (_index: number, filter: SearchFilter) => {
     setMinMembers(0);
-    setFilters((prev) => [...(prev ?? filters), normalizeFilter(filter)]);
+    setFilters((prev) => [normalizeFilter(filter), ...(prev ?? filters)]);
+    resetPage();
+  };
+
+  const changePopularityPreset = (value: string) => {
+    if (value === CUSTOM_POPULARITY_VALUE) return;
+    setMinMembers(value === DEFAULT_POPULARITY_VALUE ? null : Number(value));
+    setFilters((prev) => prev?.filter(({ field }) => field !== 'members') ?? null);
     resetPage();
   };
 
@@ -647,11 +663,8 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
           <DiscoverSelect
             label="Popularity"
             value={popularity.value}
-            onValueChange={(value) => {
-              setMinMembers(value === DEFAULT_POPULARITY_VALUE ? null : Number(value));
-              resetPage();
-            }}
-            options={ANIME_POPULARITY_OPTIONS}
+            onValueChange={changePopularityPreset}
+            options={popularity.options}
             className="min-w-0 lg:min-w-[160px]"
           />
           <div className="col-span-full flex gap-2 lg:pb-0.5">

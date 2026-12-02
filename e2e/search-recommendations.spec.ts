@@ -171,6 +171,56 @@ test('a manually selected member minimum stays strict and can be removed', async
     });
 });
 
+test('editing the member floor retains focus and a popularity preset replaces it', async ({
+  page,
+}) => {
+  const searches = await serveSearch(page);
+  await page.goto('/search');
+  const memberValue = page.getByRole('spinbutton').first();
+  await expect(memberValue).toHaveValue('100000');
+  await memberValue.fill('4');
+  await expect(memberValue).toBeFocused();
+  await memberValue.pressSequentially('0000');
+  await expect(memberValue).toHaveValue('40000');
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      defaultPopularity: false,
+      filters: [
+        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 40000 },
+        { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
+        { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 },
+      ],
+    });
+  const popularity = page.getByRole('combobox', { name: 'Popularity', exact: true });
+  await expect(popularity).toHaveText('Custom members filter');
+  await popularity.click();
+  await page.getByRole('option', { name: '50k+ members' }).click();
+  await expect
+    .poll(() =>
+      searches.at(-1)?.filters.filter((filter) => (filter as { field: string }).field === 'members')
+    )
+    .toEqual([{ field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 50000 }]);
+  await memberValue.fill('25000');
+  await expect(popularity).toHaveText('Custom members filter');
+  await popularity.click();
+  await page.getByRole('option', { name: '100k+ or newly airing' }).click();
+  await expect(popularity).toHaveText('100k+ or newly airing');
+  await expect(page).not.toHaveURL(/[?&]min=/);
+  const beforeReload = searches.length;
+  await page.reload();
+  await expect.poll(() => searches.length).toBeGreaterThan(beforeReload);
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      defaultPopularity: true,
+      filters: [
+        { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 },
+        { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 },
+      ],
+    });
+});
+
 test('signed-in anime search combines recommendation order with filters and pagination', async ({
   page,
 }) => {
