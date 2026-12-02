@@ -15,7 +15,7 @@ const sourceExtensions = new Set(['.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx'])
 const baselines = {
   complexity: {
     violations: 11,
-    maxCcn: 41,
+    maxCcn: 39,
     maxLength: 480,
     maxParams: 8,
   },

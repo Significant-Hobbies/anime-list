@@ -134,12 +134,120 @@ describe('anime discovery eligibility and franchise ranking', () => {
     const results = await Promise.all([search('alice'), search('alice'), search('bob')]);
     expect(ids(results[0])).toEqual([30, 40, 50, 70, 60]);
     expect(ids(results[1])).toEqual(ids(results[0]));
-    expect(ids(results[2])).toEqual([10, 20, 30, 40, 50, 60, 70]);
+    expect(ids(results[2])).toEqual([10, 20, 40, 50, 70]);
     const points = results[0].filteredList.map(({ points }) => points!);
     expect(points[0] / points[1]).toBeCloseTo(1.35);
     expect(points[4] / points[1]).toBeCloseTo(1 / 1.35);
     db.exec("UPDATE anime_watchlist SET tag_id='a-drop' WHERE mal_id='10' AND user_id='alice'");
     expect(ids(await search('alice'))).toEqual([40, 70, 30, 50, 60]);
+    expect(
+      statementsRead.filter((sql) => sql.includes('FROM assistant_franchise_member_edges'))
+    ).toHaveLength(1);
+  });
+  it('keeps one result per sequel chain and guides viewing without relaxing the filters', async () => {
+    db.exec(
+      readFileSync(
+        new URL('../../migrations/d1/0006_assistant_franchises.sql', import.meta.url),
+        'utf8'
+      )
+    );
+    db.exec(`
+      UPDATE anime_data SET score=7 WHERE mal_id IN (10,20,30,40);
+      UPDATE anime_data SET score=8 WHERE mal_id=20;
+      UPDATE anime_data SET score=9 WHERE mal_id=30;
+      DELETE FROM anime_data WHERE mal_id IN (50,60,70);
+      INSERT INTO user_tags(id,user_id,name) VALUES ('done','reader','Done'), ('watching','reader','Watching');
+      INSERT INTO assistant_franchise_edges VALUES
+        (10,'sequel','anime',20,'Title 20'),
+        (20,'sequel','anime',30,'Title 30'),
+        (30,'prequel','anime',10,'Title 10'),
+        (30,'side story','anime',40,'Title 40');
+    `);
+    const request = filterRequestSchema.parse({ filters: [], sortBy: 'recommended', pagesize: 1 });
+    const search = (overrides: Partial<Parameters<typeof executeSearch>[0]> = {}) =>
+      executeSearch({ ...request, userId: 'reader', ...overrides });
+
+    const initial = await search();
+    expect(initial).toMatchObject({
+      totalFiltered: 2,
+      filteredList: [
+        {
+          id: 10,
+          series: {
+            earlier: [],
+            matching: expect.arrayContaining([
+              expect.objectContaining({ id: 20, title: 'Title 20' }),
+              expect.objectContaining({ id: 30, title: 'Title 30' }),
+            ]),
+          },
+        },
+      ],
+    });
+    expect(await search({ offset: 1 })).toMatchObject({
+      totalFiltered: 2,
+      filteredList: [{ id: 40 }],
+    });
+
+    const latestFilter = filterRequestSchema.parse({
+      filters: [{ field: 'title', action: 'CONTAINS', value: 'Title 30' }],
+    }).filters;
+    expect(await search({ filters: latestFilter })).toMatchObject({
+      totalFiltered: 1,
+      filteredList: [
+        {
+          id: 30,
+          series: {
+            earlier: [{ id: 10 }, { id: 20 }],
+            watchFirst: { id: 10, title: 'Title 10' },
+          },
+        },
+      ],
+    });
+
+    db.exec(
+      "INSERT INTO anime_watchlist(user_id,mal_id,tag_id) VALUES ('reader','10','done'), ('reader','20','watching')"
+    );
+    expect(await search({ hideWatched: ['Done'] })).toMatchObject({
+      totalFiltered: 2,
+      filteredList: [{ id: 20, series: { earlier: [{ id: 10, watchStatus: 'Done' }] } }],
+    });
+    expect(await search({ filters: latestFilter })).toMatchObject({
+      filteredList: [
+        {
+          id: 30,
+          series: {
+            earlier: [
+              { id: 10, watchStatus: 'Done' },
+              { id: 20, watchStatus: 'Watching' },
+            ],
+            watchFirst: { id: 20, title: 'Title 20', watchStatus: 'Watching' },
+          },
+        },
+      ],
+    });
+    db.exec("UPDATE anime_watchlist SET tag_id='done' WHERE mal_id='20'");
+    const next = await search();
+    expect(next).toMatchObject({
+      filteredList: [
+        {
+          id: 30,
+          series: {
+            earlier: [
+              { id: 10, watchStatus: 'Done' },
+              { id: 20, watchStatus: 'Done' },
+            ],
+          },
+        },
+      ],
+    });
+    expect(next.filteredList[0].series?.watchFirst).toBeUndefined();
+    expect(await search({ includeWatched: ['Done'], pagesize: 10 })).toMatchObject({
+      totalFiltered: 2,
+      filteredList: expect.arrayContaining([
+        expect.objectContaining({ id: 10 }),
+        expect.objectContaining({ id: 20 }),
+      ]),
+    });
     expect(
       statementsRead.filter((sql) => sql.includes('FROM assistant_franchise_member_edges'))
     ).toHaveLength(1);

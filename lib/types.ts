@@ -1,8 +1,22 @@
+export interface AnimeSeriesEntry {
+  id: number;
+  title: string;
+  watchStatus?: string;
+  inCatalog: boolean;
+}
+
+export interface AnimeSeriesContext {
+  earlier: AnimeSeriesEntry[];
+  matching: AnimeSeriesEntry[];
+  watchFirst?: AnimeSeriesEntry;
+}
+
 export interface AnimeSummary {
   id: number;
   score: number;
   points: number;
   recommendationMatches?: string[];
+  series?: AnimeSeriesContext;
   name: string;
   title_english?: string;
   link: string;

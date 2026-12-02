@@ -143,7 +143,10 @@ function formatFilterChip(filter: SearchFilter): string {
   return `${field} ${op} ${value}`;
 }
 
-function AnimeCatalogCount({ totalFiltered }: { totalFiltered?: number }) {
+function AnimeCatalogCount(props: { totalFiltered?: number; recommended: boolean }) {
+  const { totalFiltered, recommended } = props;
+  const noun = recommended ? 'result' : 'anime title';
+  const suffix = totalFiltered === 1 ? '' : 's';
   const { data: catalogCounts } = useQuery({
     queryKey: ['catalogCounts'],
     queryFn: ({ signal }) => getCatalogCounts(signal),
@@ -154,7 +157,7 @@ function AnimeCatalogCount({ totalFiltered }: { totalFiltered?: number }) {
       {totalFiltered === undefined ? (
         <Skeleton className="h-5 w-24" />
       ) : (
-        `${totalFiltered.toLocaleString()} matching anime titles`
+        `${totalFiltered.toLocaleString()} matching ${noun}${suffix}`
       )}
       {catalogCounts &&
         ` · ${catalogCounts.anime.toLocaleString()} anime in the unfiltered catalog`}
@@ -772,7 +775,10 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
       )}
 
       <div className="flex min-h-5 flex-wrap items-center gap-3">
-        <AnimeCatalogCount totalFiltered={data?.totalFiltered} />
+        <AnimeCatalogCount
+          totalFiltered={data?.totalFiltered}
+          recommended={sort.value === RECOMMENDED_SORT}
+        />
         <RefreshIndicator active={isFetching} label="Updating anime results" />
       </div>
       <RequestActivity label="Search API activity" entries={entries} />

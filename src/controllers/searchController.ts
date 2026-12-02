@@ -10,7 +10,9 @@ import { rankAnimeSearch } from '../searchRecommendations';
 import { getAnimeWatchlist } from '../db/watchlist';
 import { getScoreSortedList } from '../utils/statistics';
 import { getSimpleAnimeSearchPage } from '../db/animeData';
-import { getAnimeFranchiseSignals } from '../animeFranchises';
+import { animeFranchiseSignals, getAnimeFranchiseIndex } from '../animeFranchises';
+import { seriesRecommendations } from '../animeSeriesRecommendations';
+import type { AnimeSeriesContext } from '../../lib/types';
 import { getCatalogTime, type AiringWindow } from '../utils/catalogTime';
 import { hideWatchedItems, includeOnlyWatchedItems, takePage } from './helpers';
 import type { AnimeItem, AnimeSortField, Filter } from '../types/anime';
@@ -28,6 +30,7 @@ const toSearchAnime = (anime: {
   score?: number;
   points?: number;
   recommendationMatches?: string[];
+  series?: AnimeSeriesContext;
   title: string;
   title_english?: string;
   url: string;
@@ -45,6 +48,7 @@ const toSearchAnime = (anime: {
   score: anime.score,
   points: anime.points,
   recommendationMatches: anime.recommendationMatches,
+  series: anime.series,
   name: anime.title,
   title_english: anime.title_english,
   link: anime.url,
@@ -160,25 +164,33 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
   }
 
   if (sortBy === 'recommended') {
-    const signals = filtered.length
-      ? await getAnimeFranchiseSignals(catalog, watchlist)
-      : undefined;
+    if (!filtered.length) return { totalFiltered: 0, filteredList: [], cachePath: 'memory' };
+    const franchiseIndex = await getAnimeFranchiseIndex(catalog);
     const { ranked, explainMatch } = rankAnimeSearch(
       catalog,
       filtered,
       watchlist,
       exactTitles,
-      signals
+      animeFranchiseSignals(franchiseIndex, watchlist)
+    );
+    const { groups, present } = seriesRecommendations(
+      ranked,
+      franchiseIndex,
+      watchlist,
+      exactTitles.size === 0 && includeWatched.length === 0
     );
     return {
-      totalFiltered: ranked.length,
-      filteredList: takePage(ranked, pagesize, offset).map(({ anime, score }) =>
-        toSearchAnime({
-          ...anime,
-          points: Math.exp(score),
-          recommendationMatches: explainMatch(anime),
-        })
-      ),
+      totalFiltered: groups.length,
+      filteredList: takePage(groups, pagesize, offset)
+        .map(present)
+        .map(({ anime, score, series }) =>
+          toSearchAnime({
+            ...anime,
+            points: Math.exp(score),
+            recommendationMatches: explainMatch(anime),
+            series,
+          })
+        ),
       cachePath: 'memory',
     };
   }

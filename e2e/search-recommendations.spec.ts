@@ -233,6 +233,66 @@ test('a guest opening a personalized search URL gets public score order', async 
   expect(searches.every((request) => request.sortBy === 'score')).toBe(true);
 });
 
+test('series results show the first unfinished installment and earlier statuses', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'mal_profile',
+      JSON.stringify({ id: 'reader', name: 'Reader', email: 'reader@example.com' })
+    )
+  );
+  await serveSearch(page, ['Done', 'Delaying', 'Dropped']);
+  const first = { id: 32182, title: 'Mob Psycho 100', inCatalog: true, watchStatus: 'Done' };
+  const second = {
+    id: 37510,
+    title: 'Mob Psycho 100 II',
+    inCatalog: true,
+    watchStatus: 'Watching',
+  };
+  await page.route('**/api/search', (route) =>
+    route.fulfill({
+      json: {
+        totalFiltered: 1,
+        filteredList: [
+          {
+            id: 50172,
+            name: 'Mob Psycho 100 III',
+            genres: ['Action'],
+            score: 8.8,
+            year: 2022,
+            members: 650000,
+            link: 'https://myanimelist.net/anime/50172',
+            series: { earlier: [first, second], matching: [], watchFirst: second },
+          },
+        ],
+      },
+    })
+  );
+  await page.goto('/search');
+  await expect(page.getByRole('heading', { name: 'Mob Psycho 100 III' })).toBeVisible();
+  const guidance = page.getByText('Watch first', { exact: false });
+  await expect(guidance.getByRole('link')).toHaveAttribute('href', '/anime/37510');
+  await page.getByText('Series installments', { exact: true }).click();
+  for (const [title, status] of [
+    [first.title, first.watchStatus],
+    [second.title, second.watchStatus],
+  ]) {
+    const installment = page.getByRole('listitem').filter({
+      has: page.getByRole('link', { name: title, exact: true }),
+    });
+    await expect(installment.getByText(`· ${status}`, { exact: true })).toBeVisible();
+  }
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 1100 });
+    await expect(guidance).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    );
+    await page.screenshot({ path: test.info().outputPath(`series-${width}.png`), fullPage: true });
+  }
+});
+
 test('search activity shows a pending request, its HTTP failure and a successful retry', async ({
   page,
 }) => {
