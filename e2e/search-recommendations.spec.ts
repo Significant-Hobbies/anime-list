@@ -171,6 +171,24 @@ test('a manually selected member minimum stays strict and can be removed', async
     });
 });
 
+test('keeps full season and popularity labels visible on narrow screens', async ({ page }) => {
+  await serveSearch(page);
+  await page.goto('/search?season=summer-2019');
+  for (const width of [320, 375, 420]) {
+    await page.setViewportSize({ width, height: 900 });
+    const season = page.getByRole('combobox', { name: 'Season', exact: true });
+    const popularity = page.getByRole('combobox', { name: 'Popularity', exact: true });
+    await expect(season).toHaveText('Summer 2019');
+    await expect(popularity).toHaveText('100k+ or newly airing');
+    for (const trigger of [season, popularity]) {
+      const value = trigger.locator('[data-slot="select-value"]');
+      expect(await value.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true
+      );
+    }
+  }
+});
+
 test('editing the member floor retains focus and a popularity preset replaces it', async ({
   page,
 }) => {
@@ -201,8 +219,19 @@ test('editing the member floor retains focus and a popularity preset replaces it
       searches.at(-1)?.filters.filter((filter) => (filter as { field: string }).field === 'members')
     )
     .toEqual([{ field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 50000 }]);
-  await memberValue.fill('25000');
+  await memberValue.fill('');
+  await expect(memberValue).toBeFocused();
+  await memberValue.pressSequentially('25000');
+  await expect(memberValue).toHaveValue('25000');
   await expect(popularity).toHaveText('Custom members filter');
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      defaultPopularity: false,
+      filters: expect.arrayContaining([
+        { field: 'members', action: 'GREATER_THAN_OR_EQUALS', value: 25000 },
+      ]),
+    });
   await popularity.click();
   await page.getByRole('option', { name: '100k+ or newly airing' }).click();
   await expect(popularity).toHaveText('100k+ or newly airing');

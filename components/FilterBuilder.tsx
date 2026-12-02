@@ -634,7 +634,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
       <h1 className="text-2xl font-bold tracking-tight text-foreground">Anime search</h1>
 
       <DiscoverPanel className="bg-card/80">
-        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 p-4 sm:grid-cols-3 lg:flex lg:items-end [&>:first-child]:col-span-full">
+        <div className="grid grid-cols-1 gap-3 p-4 min-[420px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] sm:grid-cols-3 lg:flex lg:items-end [&>:first-child]:col-span-full">
           <DiscoverSearchInput
             value={inputValue}
             onChange={handleInputChange}
