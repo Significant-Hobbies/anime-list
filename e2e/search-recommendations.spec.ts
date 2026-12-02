@@ -144,6 +144,61 @@ test('an explicit older season supersedes the default minimum year', async ({ pa
     });
 });
 
+test('removing Done replaces a pending search and renders the new results', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'mal_profile',
+      JSON.stringify({ id: 'reader', name: 'Reader', email: 'reader@example.com' })
+    )
+  );
+  await serveSearch(page, ['Done', 'Delaying', 'Dropped']);
+  const heldPage = Promise.withResolvers<void>();
+  await page.route('**/api/search', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.hideWatched.includes('Done')) {
+      if (body.offset === 0) return route.fallback();
+      await heldPage.promise;
+      // The client drops this request once the filter changes.
+      return route.abort().catch(() => {});
+    }
+    return route.fulfill({
+      json: {
+        totalFiltered: 1,
+        filteredList: [
+          { id: 42, name: 'Completed title', genres: ['Drama'], score: 8, year: 2024 },
+        ],
+      },
+    });
+  });
+  try {
+    await page.goto('/search?pagesize=1');
+    await expect(page.getByRole('heading', { name: 'Result 1 (recommended)' })).toBeVisible();
+    await page.getByText('Search API activity', { exact: false }).click();
+    const activity = page.locator('details').filter({ hasText: 'Search API activity' });
+    await page.getByRole('button', { name: 'Next →' }).click();
+    await expect(activity.getByText('Pending', { exact: true })).toBeVisible();
+    const replacement = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/search') &&
+        !response.request().postDataJSON().hideWatched.includes('Done')
+    );
+    await page.getByRole('button', { name: 'Remove Hide Done' }).click();
+    const response = await replacement;
+    expect(response.status()).toBe(200);
+    expect(response.request().postDataJSON()).toMatchObject({
+      sortBy: 'recommended',
+      hideWatched: ['Delaying', 'Dropped'],
+      offset: 0,
+    });
+    await expect(page.getByRole('heading', { name: 'Completed title' })).toBeVisible();
+    await expect(activity.getByRole('listitem').first()).toContainText(/Completed · \d+ ms/);
+    await expect(activity.getByText(/Canceled · \d+ ms/)).toBeVisible();
+    await expect(activity.getByText('Pending', { exact: true })).toHaveCount(0);
+  } finally {
+    heldPage.resolve();
+  }
+});
+
 test('a manually selected member minimum stays strict and can be removed', async ({ page }) => {
   const searches = await serveSearch(page);
   await page.goto('/search');
