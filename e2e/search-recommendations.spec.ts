@@ -85,6 +85,16 @@ test('search defaults apply across signed-in sorts and Clear all survives reload
   await page.reload();
   await expect.poll(() => searches.length).toBeGreaterThan(beforeReload);
   expect(searches.at(-1)).toMatchObject({ filters: [], hideWatched: [] });
+
+  await page.goto('/search?sort=recommended&wm=show&wt=Watching');
+  await expect(page.getByRole('combobox', { name: 'Sort', exact: true })).toHaveText('Score');
+  await expect
+    .poll(() => searches.at(-1))
+    .toMatchObject({
+      sortBy: 'score',
+      hideWatched: [],
+      includeWatched: ['Watching'],
+    });
 });
 
 test('an explicit older season supersedes the default minimum year', async ({ page }) => {
@@ -118,9 +128,7 @@ test('signed-in anime search combines recommendation order with filters and pagi
   await expect(sort).toHaveText('Recommended for you');
   await expect(page.getByRole('heading', { name: 'Result 1 (recommended)' })).toBeVisible();
   await expect(page.getByText('Matches your taste: Drama, Strategy')).toBeVisible();
-  await expect(
-    page.getByText(/Titles with no taste match fall back to public score/)
-  ).toBeVisible();
+  await expect(page.getByText(/only titles outside your list appear/i)).toBeVisible();
   await page.getByRole('button', { name: 'Drama', exact: true }).click();
   await expect
     .poll(() => searches.at(-1)?.filters)

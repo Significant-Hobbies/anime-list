@@ -500,7 +500,7 @@ describe('watchlist handlers', () => {
     );
   });
 
-  it('orders the entire filtered search by this account’s taste before taking a page', async () => {
+  it('ranks eligible titles before paginating and keeps list-only filters available in Score', async () => {
     db = new FakeD1([
       animeRow(1, { year: 2000, genres: '{"Drama":1}' }),
       animeRow(2, { genres: '{"Action":1}', score: 9 }),
@@ -524,15 +524,15 @@ describe('watchlist handlers', () => {
     expect(first.headers.get('cache-control')).toContain('no-store');
     expect(await first.json()).toMatchObject({
       totalFiltered: 3,
-      filteredList: [{ id: 4, recommendationMatches: ['Drama'] }],
+      filteredList: [{ id: 2 }],
     });
     expect(await (await search(alice, 1)).json()).toMatchObject({
       totalFiltered: 3,
-      filteredList: [{ id: 3 }],
+      filteredList: [{ id: 4 }],
     });
     expect(await (await search(alice, 2)).json()).toMatchObject({
       totalFiltered: 3,
-      filteredList: [{ id: 2, points: 0 }],
+      filteredList: [{ id: 3 }],
     });
     expect(await (await search(alice, 3)).json()).toMatchObject({
       totalFiltered: 3,
@@ -541,18 +541,20 @@ describe('watchlist handlers', () => {
     const publicOrder = await (await search(bob)).json();
     expect(publicOrder).toMatchObject({
       totalFiltered: 3,
-      filteredList: [{ id: 2, points: 0 }],
+      filteredList: [{ id: 2 }],
     });
     expect(publicOrder.filteredList[0]).not.toHaveProperty('recommendationMatches');
     expect(
       await (await search(alice, 0, { filters: [], includeWatched: ['Completed'] })).json()
-    ).toMatchObject({
-      totalFiltered: 1,
-      filteredList: [{ id: 1 }],
-    });
+    ).toMatchObject({ totalFiltered: 0, filteredList: [] });
+    expect(
+      await (
+        await search(alice, 0, { filters: [], sortBy: 'score', includeWatched: ['Completed'] })
+      ).json()
+    ).toMatchObject({ totalFiltered: 1, filteredList: [{ id: 1 }] });
   });
 
-  it('puts a tracked exact title ahead of unseen franchise matches before paging', async () => {
+  it('excludes saved titles from Recommended even for an exact query', async () => {
     db = new FakeD1([
       animeRow(1, { title: 'ナルト', title_english: 'Naruto', genres: '{"Action":1}', score: 7 }),
       animeRow(2, { title: 'Naruto: Shippuden', genres: '{"Action":1}', score: 9 }),
@@ -577,11 +579,11 @@ describe('watchlist handlers', () => {
       return response.json();
     };
     expect(await search(0)).toMatchObject({
-      totalFiltered: 3,
-      filteredList: [{ id: 1, points: 0 }],
+      totalFiltered: 2,
+      filteredList: [{ id: 2 }],
     });
-    expect(await search(1)).toMatchObject({ totalFiltered: 3, filteredList: [{ id: 2 }] });
-    expect(await search(2)).toMatchObject({ totalFiltered: 3, filteredList: [{ id: 3 }] });
+    expect(await search(1)).toMatchObject({ totalFiltered: 2, filteredList: [{ id: 3 }] });
+    expect(await search(2)).toMatchObject({ totalFiltered: 2, filteredList: [] });
     expect(await search(0, ['Completed'], 'score')).toMatchObject({
       totalFiltered: 2,
       filteredList: [{ id: 2 }],

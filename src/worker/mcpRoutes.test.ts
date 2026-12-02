@@ -534,7 +534,7 @@ describe('handleMcpRequest', () => {
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: auth }) })
     );
     const sent = () => JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body));
-    expect(sent().hideWatched).toEqual(['Done', 'Completed', 'Dropped', 'Avoiding']);
+    expect(sent()).not.toHaveProperty('hideWatched');
     await mcpCall(
       'tools/call',
       { ...call, arguments: { ...call.arguments, hideWatched: [] } },

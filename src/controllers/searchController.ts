@@ -2,7 +2,7 @@ import { trace } from '../telemetry';
 import { AnimeField, FilterAction } from '../config';
 import { filterAnimeList } from '../filterEngine';
 import { animeStore } from '../store/animeStore';
-import { sortSearchByTaste } from '../recommendations';
+import { rankAnimeSearch } from '../searchRecommendations';
 import { getAnimeWatchlist } from '../db/watchlist';
 import { getScoreSortedList } from '../utils/statistics';
 import { getSimpleAnimeSearchPage } from '../db/animeData';
@@ -110,6 +110,11 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
       cachePath: 'd1',
     };
   }
+  // Recommended excludes every saved title, so a list-only query has no
+  // matches in this sort.
+  if (sortBy === 'recommended' && includeWatched.length) {
+    return { totalFiltered: 0, filteredList: [], cachePath: 'memory' };
+  }
 
   const catalog = await trace('db:search', () => animeStore.getAnimeList(), { project: 'mal-api' });
   let filtered = filterAnimeList(catalog, filters);
@@ -125,31 +130,31 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
     userId && (sortBy === 'recommended' || includeWatched.length || hideWatched.length)
       ? await getAnimeWatchlist(userId)
       : null;
-  if (userId && includeWatched.length > 0) {
-    filtered = await includeOnlyWatchedItems(
-      filtered,
-      includeWatched,
-      async () => watchlist,
-      (list) => list.anime
-    );
-  } else if (userId) {
-    filtered = await hideWatchedItems(
-      filtered,
-      hideWatched,
-      async () => watchlist,
-      (list) => list.anime
-    );
-  }
-
   if (sortBy === 'recommended') {
-    const { ranked, explainMatch } = sortSearchByTaste(catalog, filtered, watchlist, exactTitles);
+    const { ranked, explainMatch } = rankAnimeSearch(catalog, filtered, watchlist, exactTitles);
     return {
       totalFiltered: ranked.length,
-      filteredList: takePage(ranked, pagesize, offset).map(({ anime, points }) =>
-        toSearchAnime({ ...anime, points, recommendationMatches: explainMatch(anime, points) })
+      filteredList: takePage(ranked, pagesize, offset).map(({ anime, score }) =>
+        toSearchAnime({
+          ...anime,
+          points: Math.exp(score),
+          recommendationMatches: explainMatch(anime),
+        })
       ),
       cachePath: 'memory',
     };
+  }
+
+  if (watchlist) {
+    const { filter, statuses } = includeWatched.length
+      ? { filter: includeOnlyWatchedItems, statuses: includeWatched }
+      : { filter: hideWatchedItems, statuses: hideWatched };
+    filtered = await filter(
+      filtered,
+      statuses,
+      async () => watchlist,
+      (list) => list.anime
+    );
   }
 
   const sorted = getScoreSortedList(filtered, filters, sortBy, pagesize + offset);
