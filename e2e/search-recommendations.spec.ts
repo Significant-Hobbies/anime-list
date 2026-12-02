@@ -174,7 +174,8 @@ test('a manually selected member minimum stays strict and can be removed', async
 test('keeps full season and popularity labels visible on narrow screens', async ({ page }) => {
   await serveSearch(page);
   await page.goto('/search?season=summer-2019');
-  for (const width of [320, 375, 420]) {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  for (const width of [320, 375, 420, 480, 640]) {
     await page.setViewportSize({ width, height: 900 });
     const season = page.getByRole('combobox', { name: 'Season', exact: true });
     const popularity = page.getByRole('combobox', { name: 'Popularity', exact: true });
@@ -182,9 +183,14 @@ test('keeps full season and popularity labels visible on narrow screens', async 
     await expect(popularity).toHaveText('100k+ or newly airing');
     for (const trigger of [season, popularity]) {
       const value = trigger.locator('[data-slot="select-value"]');
-      expect(await value.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
-        true
-      );
+      const { scrollWidth, clientWidth } = await value.evaluate((element) => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      }));
+      expect(
+        scrollWidth,
+        `Expected ${await trigger.innerText()} to fit at ${width}px`
+      ).toBeLessThanOrEqual(clientWidth);
     }
   }
 });
