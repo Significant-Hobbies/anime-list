@@ -529,3 +529,32 @@ test('shared rank sort survives filtering and changing numeric sorts', async ({ 
   await expect(page).toHaveURL(/sort=episodes/);
   await expect(page.getByRole('heading', { name: 'Result 1 (episodes)' })).toBeVisible();
 });
+
+test('title searches skip only the implicit year cutoff and restore it when cleared', async ({
+  page,
+}) => {
+  const searches = await serveSearch(page);
+  const title = { field: 'title', action: 'CONTAINS', value: 'Cowboy Bebop' };
+  const score = { field: 'score', action: 'GREATER_THAN_OR_EQUALS', value: 7 };
+  const year = { field: 'year', action: 'GREATER_THAN_OR_EQUALS', value: 2020 };
+  const input = page.getByPlaceholder('Search anime titles…');
+  const yearChip = page.getByRole('button', { name: 'Remove Year ≥ 2020' });
+
+  await page.goto('/search');
+  await expect(yearChip).toBeVisible();
+  await input.fill('Cowboy Bebop');
+  await expect.poll(() => searches.at(-1)?.filters).toEqual([title, score]);
+  await expect(yearChip).toHaveCount(0);
+  await page.reload();
+  await expect(input).toHaveValue('Cowboy Bebop');
+  await expect(yearChip).toHaveCount(0);
+  await input.clear();
+  await expect(yearChip).toBeVisible();
+  await expect.poll(() => searches.at(-1)?.filters).toEqual([score, year]);
+
+  const af = encodeURIComponent(JSON.stringify({ f: [year] }));
+  await page.goto(`/search?af=${af}`);
+  await input.fill('Cowboy Bebop');
+  await expect.poll(() => searches.at(-1)?.filters).toEqual([title, year]);
+  await expect(yearChip).toBeVisible();
+});
