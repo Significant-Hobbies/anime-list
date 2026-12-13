@@ -65,7 +65,7 @@ import {
 import { resolveTagColor, toRgba } from '@/lib/watchStatus';
 import { RefreshIndicator, Skeleton } from './ui/loading-state';
 
-const SEASON_DEFAULT_FILTERS = [DEFAULT_ANIME_SCORE_FILTER];
+const SCORE_ONLY_DEFAULTS = [DEFAULT_ANIME_SCORE_FILTER];
 const RELEVANCE_SORT_VALUE = 'relevance';
 const SEARCH_QUERY_DEBOUNCE_MS = 150;
 const SINGLE_VALUE_OPTION_FIELDS = new Set(['type', 'season']);
@@ -463,7 +463,8 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
   const seasonOption = SEASON_OPTIONS.find((option) => option.value === selectedSeason);
   const filters =
-    customFilters ?? (seasonOption ? SEASON_DEFAULT_FILTERS : DEFAULT_ANIME_ADVANCED_FILTERS);
+    customFilters ??
+    (seasonOption || searchText.trim() ? SCORE_ONLY_DEFAULTS : DEFAULT_ANIME_ADVANCED_FILTERS);
   const normalizedFilters = useMemo(() => filters.map(normalizeFilter), [filters]);
   const activeAdvancedFilters = useMemo(
     () => normalizedFilters.filter(isFilterValuePresent),
