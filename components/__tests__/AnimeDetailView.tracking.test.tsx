@@ -27,6 +27,9 @@ const fixture = vi.hoisted(() => ({
   updateNote: vi.fn(),
   trackDiscoveryEvent: vi.fn(),
 }));
+vi.mock('@/components/GoogleSignInButton', () => ({
+  default: () => <button type="button">Continue with Google</button>,
+}));
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: fixture.user }) }));
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>();
@@ -145,6 +148,24 @@ it('keeps recommended titles off the detail page', async () => {
   expect(screen.queryByRole('link', { name: /Recommended anime/ })).toBeNull();
 });
 
+it('offers inline sign-in and waits for a status choice before saving the first title', async () => {
+  fixture.user = null;
+  const view = render(detail());
+  const prompt = await screen.findByRole('group', { name: 'Save to watchlist' });
+  expect(prompt).toContainElement(screen.getByRole('button', { name: 'Continue with Google' }));
+  expect(screen.queryByRole('button', { name: 'Add to watchlist' })).toBeNull();
+  fixture.user = { id: 'tracker' };
+  view.rerender(detail());
+  const add = await screen.findByRole('button', { name: 'Add to watchlist' });
+  expect(screen.queryByRole('group', { name: 'Save to watchlist' })).toBeNull();
+  fireEvent.click(add);
+  expect(fixture.add).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Watching', exact: true }));
+  await screen.findByRole('button', { name: 'Edit watchlist status: Watching' });
+  expect(fixture.add).toHaveBeenCalledOnce();
+  expect(fixture.add).toHaveBeenCalledWith([1], 'Watching');
+});
+
 it('tracks from detail, restores the saved status after remount, and explains guest access', async () => {
   const first = render(detail());
   fireEvent.click(await screen.findByRole('button', { name: 'Add to watchlist' }));
@@ -155,8 +176,8 @@ it('tracks from detail, restores the saved status after remount, and explains gu
   await screen.findByRole('button', { name: 'Edit watchlist status: Watching' });
   fixture.user = null;
   restored.rerender(detail());
-  const guestAction = await screen.findByRole('button', { name: 'Sign in to track this anime' });
-  expect(guestAction).toBeDisabled();
+  const guestAction = await screen.findByRole('button', { name: 'Continue with Google' });
+  expect(guestAction).toBeEnabled();
   expect(screen.queryByText('IN LIST: Watching')).not.toBeInTheDocument();
   fireEvent.click(guestAction);
   expect(fixture.add).toHaveBeenCalledTimes(1);
@@ -179,10 +200,7 @@ it('tells the truth after a failed save and persists the retry', async () => {
   // status or error left mounted.
   fixture.user = null;
   view.rerender(detail());
-  const guestAction = await screen.findByRole('button', {
-    name: 'Sign in to track this anime',
-  });
-  expect(guestAction).toBeDisabled();
+  await screen.findByRole('group', { name: 'Save to watchlist' });
   expect(screen.queryByText(/didn't save/)).not.toBeInTheDocument();
   cleanup();
 
