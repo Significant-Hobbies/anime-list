@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { trackActivated, trackCoreAction } from '@/lib/analytics';
 import { DEFAULT_WATCH_TAGS, resolveTagColor } from '@/lib/watchStatus';
+import GoogleSignInButton from '@/components/GoogleSignInButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { LoadingStatus, Skeleton } from '@/components/ui/loading-state';
@@ -275,47 +276,52 @@ export default function MangaDetailView({
             </div>
 
             <div className="relative">
-              <button
-                onClick={() => setShowMenu(!showMenu)}
-                disabled={!user || watchlistMutation.isPending}
-                aria-label={
-                  !user
-                    ? 'Sign in to track this manga'
-                    : currentStatus
-                      ? `Edit watchlist status: ${currentStatus}`
-                      : 'Add to watchlist'
-                }
-                className="w-full h-12 rounded-sm bg-primary text-primary-foreground flex items-center justify-center hover:scale-[1.02] transition-transform"
-                style={
-                  currentStatusColor
-                    ? {
-                        backgroundColor: currentStatusColor,
-                        boxShadow: `0 0 25px -5px ${currentStatusColor}66`,
-                      }
-                    : undefined
-                }
-              >
-                {watchlistMutation.isPending ? (
-                  <span className="animate-spin text-sm">...</span>
-                ) : !user ? (
-                  <span className="text-sm font-black uppercase tracking-widest">
-                    Sign in to track
-                  </span>
-                ) : currentStatus ? (
-                  <span className="text-sm font-black uppercase tracking-widest">
-                    IN LIST: {currentStatus}
-                  </span>
-                ) : (
-                  <span className="font-black text-sm">ADD TO LIST</span>
-                )}
-              </button>
+              {!user ? (
+                <div
+                  role="group"
+                  aria-label="Save to watchlist"
+                  className="flex flex-col items-center gap-3 text-center"
+                >
+                  <p className="text-sm font-medium text-white/85">
+                    Sign in to save this manga to your watchlist.
+                  </p>
+                  <GoogleSignInButton />
+                </div>
+              ) : (
+                <button
+                  onClick={() => setShowMenu(!showMenu)}
+                  disabled={watchlistMutation.isPending}
+                  aria-label={
+                    currentStatus ? `Edit watchlist status: ${currentStatus}` : 'Add to watchlist'
+                  }
+                  className="w-full h-12 rounded-sm bg-primary text-primary-foreground flex items-center justify-center hover:scale-[1.02] transition-transform"
+                  style={
+                    currentStatusColor
+                      ? {
+                          backgroundColor: currentStatusColor,
+                          boxShadow: `0 0 25px -5px ${currentStatusColor}66`,
+                        }
+                      : undefined
+                  }
+                >
+                  {watchlistMutation.isPending ? (
+                    <span className="animate-spin text-sm">...</span>
+                  ) : currentStatus ? (
+                    <span className="text-sm font-black uppercase tracking-widest">
+                      IN LIST: {currentStatus}
+                    </span>
+                  ) : (
+                    <span className="font-black text-sm">ADD TO LIST</span>
+                  )}
+                </button>
+              )}
               {watchlistMutation.isError && (
                 <p role="status" className="mt-2 text-xs text-destructive">
                   That change didn&apos;t save — the shown status is the last confirmed one. Please
                   try again.
                 </p>
               )}
-              {showMenu && (
+              {user && showMenu && (
                 <div className="absolute left-0 right-0 top-full mt-2 bg-surface-container-high border border-outline/20 shadow-2xl rounded-sm py-1 w-full z-20">
                   {availableTags.map((tag) => {
                     const color = resolveTagColor(tag.tag, tag.color);
