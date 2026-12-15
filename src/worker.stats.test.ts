@@ -237,21 +237,40 @@ describe.each(['/api/stats', '/api/manga/stats'])('%s edge cache and stages', (r
           'Description irrelevant to catalog statistics'
         );
       }
+      const rowCounts: number[] = [];
       const prepare = vi.fn((sql: string) => ({
-        all: async () => ({ results: sqlite.prepare(sql).all() }),
+        all: async () => {
+          const results = sqlite.prepare(sql).all();
+          rowCounts.push(results.length);
+          return { results };
+        },
       }));
       const db = { prepare } as unknown as D1Database;
       const publicResult = await call(route, { db });
       expect(publicResult.headers.get('X-Stats-Cache')).toBe('MISS');
+      expect(rowCounts).toEqual([1]);
       expect(prepare).toHaveBeenCalledExactlyOnceWith(
         expect.stringContaining(`FROM ${media}_data`)
       );
       expect(prepare.mock.calls[0][0]).not.toMatch(/\*|\bJOIN\b|synopsis/i);
       expect(animeStore.getAnimeList).not.toHaveBeenCalled();
       expect(mangaStore.getMangaList).not.toHaveBeenCalled();
-      const privateResult = await call(route, { token: await signedToken() });
+      const privateResult = await call(route, { token: await signedToken(), db });
       expect(privateResult.headers.get('X-Stats-Cache')).toBe('BYPASS');
       expect(await publicResult.json()).toEqual(await privateResult.json());
+      for (const id of [258, 127, 128, 129]) {
+        insert.run(id, 'TV', 0, null, 0, null, '', null, '{"A":1}', 'ignored');
+      }
+      const rows = await catalogStats.getCatalogStatsRows(media);
+      expect(rows.map((row) => row.mal_id)).toEqual([1, 2, 127, 128, 129, 258]);
+      expect(rows[2]).toMatchObject({
+        type: 'TV',
+        score: undefined,
+        genres: {},
+        themes: {},
+        demographics: { A: 1 },
+      });
+      expect(rowCounts).toEqual([1, 3]);
     } finally {
       sqlite.close();
     }
