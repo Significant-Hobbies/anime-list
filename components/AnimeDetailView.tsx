@@ -20,6 +20,7 @@ import {
 import type { AnimeRelationItem } from '@/lib/types';
 import { cn, getAnimeDetailHref } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { WatchlistReturn } from './WatchlistReturn';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import { useAuth } from '@/lib/auth';
 import { trackActivated, trackCoreAction, trackDiscoveryEvent } from '@/lib/analytics';
@@ -238,6 +239,11 @@ export default function AnimeDetailView({
     if (requestId === statusRequestSeq.current) {
       setOptimisticStatus(undefined);
     }
+    // The write may have landed even if its response was lost.
+    void queryClient.invalidateQueries({
+      queryKey: ['watchlist', 'enriched'],
+      refetchType: 'none',
+    });
     queryClient.invalidateQueries({ queryKey: ['anime', 'detail', malId] });
   };
 
@@ -458,10 +464,16 @@ export default function AnimeDetailView({
               )}
               {(watchlistMutation.isError || removeMutation.isError) && (
                 <p role="status" className="mt-2 text-xs text-destructive">
-                  That change didn&apos;t save — the shown status is the last confirmed one. Please
-                  try again.
+                  We couldn&apos;t confirm that change. Check the status before trying again.
                 </p>
               )}
+              {user &&
+                !isModal &&
+                persistedStatus &&
+                currentStatus === persistedStatus &&
+                !watchlistMutation.isPending &&
+                !removeMutation.isPending &&
+                !showMenu && <WatchlistReturn medium="anime" />}
               {user && showMenu && (
                 <div className="absolute left-0 right-0 top-full mt-2 bg-surface-container-high border border-outline/20 shadow-2xl rounded-sm py-1 w-full z-20">
                   {availableTags.map((tag) => {

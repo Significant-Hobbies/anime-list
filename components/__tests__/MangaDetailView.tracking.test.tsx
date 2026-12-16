@@ -28,7 +28,9 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+  Link: ({ children, to }: { children: React.ReactNode; to: string }) => (
+    <a href={to}>{children}</a>
+  ),
 }));
 
 afterEach(() => {
@@ -57,15 +59,19 @@ it('requires an explicit manga status after inline sign-in and restores it only 
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   await vi.waitFor(() => expect(state.write).toHaveBeenCalledWith([17], 'Done'));
   await vi.waitFor(() => expect(track.mock.calls).toEqual([['manga.status_saved']]));
+  const link = { name: 'View manga watchlist' };
+  expect(await screen.findByRole('link', link)).toHaveAttribute('href', '/manga/watchlist');
   view.unmount();
 
   const restored = render(detail());
   const edit = await screen.findByRole('button', { name: 'Edit watchlist status: Done' });
   expect(edit).toBeEnabled();
+  expect(screen.getByRole('link', link)).toBeVisible();
   state.user = null;
   restored.rerender(detail());
   await screen.findByRole('group', { name: 'Save to watchlist' });
   expect(edit).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', link)).toBeNull();
   expect(state.write).toHaveBeenCalledOnce();
   expect(track).toHaveBeenCalledOnce();
 });

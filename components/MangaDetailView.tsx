@@ -15,6 +15,7 @@ import { useAuth } from '@/lib/auth';
 import { trackActivated, trackCoreAction } from '@/lib/analytics';
 import { trackTitleStatusSaved } from '@/lib/title-status';
 import { DEFAULT_WATCH_TAGS, resolveTagColor } from '@/lib/watchStatus';
+import { WatchlistReturn } from './WatchlistReturn';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -138,6 +139,11 @@ export default function MangaDetailView({
     if (requestId === statusRequestSeq.current) {
       setOptimisticStatus(undefined);
     }
+    // The write may have landed even if its response was lost.
+    void queryClient.invalidateQueries({
+      queryKey: ['manga', 'watchlist', 'enriched'],
+      refetchType: 'none',
+    });
     queryClient.invalidateQueries({ queryKey: ['manga', 'detail', malId] });
   };
 
@@ -321,10 +327,15 @@ export default function MangaDetailView({
               )}
               {watchlistMutation.isError && (
                 <p role="status" className="mt-2 text-xs text-destructive">
-                  That change didn&apos;t save — the shown status is the last confirmed one. Please
-                  try again.
+                  We couldn&apos;t confirm that change. Check the status before trying again.
                 </p>
               )}
+              {user &&
+                !isModal &&
+                persistedStatus &&
+                currentStatus === persistedStatus &&
+                !watchlistMutation.isPending &&
+                !showMenu && <WatchlistReturn medium="manga" />}
               {user && showMenu && (
                 <div className="absolute left-0 right-0 top-full mt-2 bg-surface-container-high border border-outline/20 shadow-2xl rounded-sm py-1 w-full z-20">
                   {availableTags.map((tag) => {
