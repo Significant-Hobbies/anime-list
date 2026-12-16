@@ -7,13 +7,33 @@ const POSTHOG_KEY =
   import.meta.env.VITE_POSTHOG_KEY ?? 'phc_qgiAarw4Co4pw9fz3Fxj4UJaHmqzFetqs4JrXhGc35Nd';
 const POSTHOG_HOST = 'https://us.i.posthog.com';
 
-let posthogPromise: Promise<typeof posthogType> | null = null;
+// Keep a failed load settled for this page. Reporting the failure through the
+// same SDK would trigger another unhandled rejection on every attempt.
+let posthogPromise: Promise<typeof posthogType | null> | undefined;
 
 function loadPosthog() {
-  if (!posthogPromise) {
-    posthogPromise = import('posthog-js').then((mod) => mod.default);
+  return (posthogPromise ??= import('posthog-js')
+    .then(async ({ default: posthog }) => {
+      await posthog.init(POSTHOG_KEY, {
+        api_host: POSTHOG_HOST,
+        person_profiles: 'always',
+        capture_pageview: false,
+        autocapture: false,
+      });
+      return posthog;
+    })
+    .catch(() => null));
+}
+
+export async function captureAnalytics(event: string, properties: () => Record<string, unknown>) {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload = properties();
+    const posthog = await loadPosthog();
+    if (posthog) await posthog.capture(event, payload);
+  } catch {
+    // Optional telemetry must never reject back into the global error listener.
   }
-  return posthogPromise;
 }
 
 function route() {
@@ -27,31 +47,23 @@ function messageFrom(error: unknown) {
   return String(error);
 }
 
-export async function capturePageCrash(
+export function capturePageCrash(
   error: unknown,
   source: 'window_error' | 'unhandled_rejection' | 'manual'
 ) {
-  const posthog = await loadPosthog();
-  posthog.capture('foundry_page_crash', {
+  return captureAnalytics('foundry_page_crash', () => ({
     project_id: PROJECT_SLUG,
     route: route(),
     source,
     message: messageFrom(error),
     stack: error instanceof Error ? error.stack : undefined,
-  });
+  }));
 }
 
 export function installBrowserMonitoring() {
   if (typeof window === 'undefined') return () => {};
 
-  void loadPosthog().then((posthog) => {
-    posthog.init(POSTHOG_KEY, {
-      api_host: POSTHOG_HOST,
-      person_profiles: 'always',
-      capture_pageview: false,
-      autocapture: false,
-    });
-  });
+  void loadPosthog();
 
   const onError = (event: ErrorEvent) => {
     void capturePageCrash(event.error ?? event.message, 'window_error');

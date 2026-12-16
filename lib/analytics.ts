@@ -22,12 +22,9 @@
  */
 'use client';
 
-const PROJECT = 'anime_list' as const;
+import { captureAnalytics } from './foundry-monitoring';
 
-async function capture(event: string, properties: Record<string, unknown>) {
-  const { default: posthog } = await import('posthog-js');
-  posthog.capture(event, properties);
-}
+const PROJECT = 'anime_list' as const;
 
 /** The product-specific action behind a `core_action` event. */
 export type CoreAction = 'watchlist_add' | 'anime_search' | 'manga_search';
@@ -61,12 +58,7 @@ interface AnalyticsEventMap {
 }
 
 export function trackEvent(event: string, properties: Record<string, unknown> = {}): void {
-  try {
-    if (typeof window === 'undefined') return;
-    void capture(event, { project_id: PROJECT, ...properties });
-  } catch {
-    // Analytics must NEVER break a user flow. Swallow and move on.
-  }
+  void captureAnalytics(event, () => ({ project_id: PROJECT, ...properties }));
 }
 
 function emit<K extends keyof AnalyticsEventMap>(
