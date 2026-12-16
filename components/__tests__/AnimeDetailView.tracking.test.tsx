@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type React from 'react';
+import { useResourceQuery } from '@/lib/use-resource-query';
 import { QueryProvider } from '@/lib/query-provider';
 import AnimeDetailView from '../AnimeDetailView';
 
@@ -181,6 +182,7 @@ it('tracks from detail, restores the saved status after remount, and explains gu
   first.unmount();
   const restored = render(detail());
   await screen.findByRole('button', { name: 'Edit watchlist status: Watching' });
+  expect(screen.queryByRole('link', { name: 'View anime watchlist' })).toBeNull();
   fixture.user = null;
   restored.rerender(detail());
   const guestAction = await screen.findByRole('button', { name: 'Continue with Google' });
@@ -200,7 +202,7 @@ it('tells the truth after a failed save and persists the retry', async () => {
 
   // The failed write surfaces an error and the display falls back to the
   // durable status instead of sticking on the optimistic pick.
-  await screen.findByText(/didn't save/);
+  await screen.findByText(/couldn't confirm/);
   await screen.findByRole('button', { name: 'Edit watchlist status: Done' });
 
   // Signing out after the failure drops to the guest state with no stale
@@ -208,7 +210,7 @@ it('tells the truth after a failed save and persists the retry', async () => {
   fixture.user = null;
   view.rerender(detail());
   await screen.findByRole('group', { name: 'Save to watchlist' });
-  expect(screen.queryByText(/didn't save/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/couldn't confirm/)).not.toBeInTheDocument();
   cleanup();
 
   // A retry on a healthy session persists the intended status.
@@ -219,21 +221,43 @@ it('tells the truth after a failed save and persists the retry', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Watching', exact: true }));
   await screen.findByRole('button', { name: 'Edit watchlist status: Watching' });
   expect(fixture.add).toHaveBeenLastCalledWith([1], 'Watching');
-  expect(screen.queryByText(/didn't save/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/couldn't confirm/)).not.toBeInTheDocument();
 });
 
 it('shows the durable record when a save acknowledgement is lost', async () => {
   fixture.failAdd = true;
   fixture.persistOnError = true; // write lands, response never arrives
-  render(detail());
+  const readList = vi.fn(async () => fixture.status ?? 'Empty');
+  function List() {
+    const { data } = useResourceQuery({ queryKey: ['watchlist', 'enriched'], queryFn: readList });
+    return <p>List status {data}</p>;
+  }
+  const list = (
+    <QueryProvider>
+      <List />
+    </QueryProvider>
+  );
+  const view = render(list);
+  await screen.findByText('List status Empty');
+  view.rerender(detailPage('/search'));
+  expect(screen.queryByRole('link', { name: 'View anime watchlist' })).toBeNull();
 
   fireEvent.click(await screen.findByRole('button', { name: 'Add to watchlist' }));
   fireEvent.click(screen.getByRole('button', { name: 'Watching', exact: true }));
 
   // The failed mutation re-reads the detail, so the displayed status is the
   // value the server actually holds — not a stale optimistic or reverted one.
-  await screen.findByText(/didn't save/);
+  await screen.findByText(/couldn't confirm/);
   await screen.findByRole('button', { name: 'Edit watchlist status: Watching' });
+  expect(await screen.findByRole('link', { name: 'View anime watchlist' })).toHaveAttribute(
+    'href',
+    '/watchlist'
+  );
+  expect(readList).toHaveBeenCalledOnce();
+  view.rerender(list);
+  await screen.findByText('List status Watching');
+  expect(readList).toHaveBeenCalledTimes(2);
+  expect(fixture.add).toHaveBeenCalledOnce();
 });
 
 it.each(['unsaved draft', ''])(
@@ -361,7 +385,7 @@ it('counts only the first confirmed title-page status save, including edits', as
     fireEvent.click(screen.getByRole('button', { name: to, exact: true }));
   };
   await change('Done', 'Watching');
-  await screen.findByText(/didn't save/);
+  await screen.findByText(/couldn't confirm/);
   expect(track).not.toHaveBeenCalled();
   fixture.failAdd = false;
   await change('Done', 'Watching');

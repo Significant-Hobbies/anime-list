@@ -21,7 +21,7 @@ const baselines = {
   },
   duplication: {
     clones: 36,
-    duplicatedLines: 527,
+    duplicatedLines: 522,
   },
   unused: {
     files: 0,
