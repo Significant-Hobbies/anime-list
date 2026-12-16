@@ -1,5 +1,6 @@
 'use client';
 
+import GoogleSignInButton from './GoogleSignInButton';
 import { EmptyState } from '@saas-maker/ui/components/empty-state';
 import { ErrorState } from '@saas-maker/ui/components/error-state';
 import { ResourceBoundary } from '@saas-maker/ui/blocks/resource-boundary';
@@ -77,13 +78,7 @@ export default function MangaWatchlistView() {
   );
 
   useEffect(() => {
-    if (!tags.length) {
-      setActiveTab('');
-      return;
-    }
-    if (!activeTab || !tags.some((tag) => tag.tag === activeTab)) {
-      setActiveTab(tags[0].tag);
-    }
+    if (activeTab && !tags.some((tag) => tag.tag === activeTab)) setActiveTab('');
   }, [tags, activeTab]);
 
   if (authLoading) return <WatchlistSkeleton />;
@@ -97,6 +92,12 @@ export default function MangaWatchlistView() {
         <p className="text-sm text-muted-foreground max-w-sm">
           Your reading list is personal and synced across devices
         </p>
+        <div className="mt-6">
+          <GoogleSignInButton />
+        </div>
+        <a href="/manga" className="mt-4 text-sm text-primary underline">
+          Browse manga without signing in
+        </a>
       </div>
     );
   }
@@ -127,17 +128,28 @@ export default function MangaWatchlistView() {
         <div>
           <h1 className="text-2xl font-bold text-foreground">Manga Watchlist</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Track what you&apos;re reading across {items.length.toLocaleString()} saved titles
+            Track what you&apos;re reading across {items.length.toLocaleString()} saved{' '}
+            {items.length === 1 ? 'title' : 'titles'}
           </p>
         </div>
 
         <div className="flex gap-2 flex-wrap">
+          <button
+            type="button"
+            aria-pressed={!activeTab}
+            onClick={() => setActiveTab('')}
+            className="rounded-full border border-border px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary/50 aria-pressed:bg-primary/15 aria-pressed:text-primary"
+          >
+            All titles
+          </button>
           {tags.map((tag) => {
             const isActive = activeTab === tag.tag;
             const color = resolveTagColor(tag.tag, tag.color);
             return (
               <button
                 key={tag.id}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => setActiveTab(tag.tag)}
                 className={cn(
                   'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium border transition-all duration-200',
@@ -185,6 +197,7 @@ export default function MangaWatchlistView() {
                     className="relative block w-[85px] min-h-[120px] shrink-0"
                   >
                     <img
+                      loading="lazy"
                       src={item.image}
                       alt={item.title}
                       className="absolute inset-0 h-full w-full object-cover"

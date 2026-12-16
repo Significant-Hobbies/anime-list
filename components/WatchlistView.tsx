@@ -209,13 +209,7 @@ function WatchlistContent({ track }: { track: ReturnType<typeof useRequestActivi
   );
 
   useEffect(() => {
-    if (!tags.length) {
-      setActiveTab('');
-      return;
-    }
-    if (!activeTab || !tags.some((tag) => tag.tag === activeTab)) {
-      setActiveTab(tags[0].tag);
-    }
+    if (activeTab && !tags.some((tag) => tag.tag === activeTab)) setActiveTab('');
   }, [tags, activeTab]);
 
   useEffect(() => {
@@ -283,12 +277,22 @@ function WatchlistContent({ track }: { track: ReturnType<typeof useRequestActivi
         <RefreshIndicator active={isFetching} label="Updating anime watchlist" />
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="flex gap-2 flex-wrap">
+            <button
+              type="button"
+              aria-pressed={!activeTab}
+              onClick={() => setActiveTab('')}
+              className="rounded-full border border-border px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary/50 aria-pressed:bg-primary/15 aria-pressed:text-primary"
+            >
+              All titles
+            </button>
             {tags.map((tag) => {
               const isActive = activeTab === tag.tag;
               const color = resolveTagColor(tag.tag, tag.color);
               return (
                 <button
                   key={tag.id}
+                  type="button"
+                  aria-pressed={isActive}
                   onClick={() => setActiveTab(tag.tag)}
                   className={cn(
                     'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium border transition-all duration-200',
@@ -586,6 +590,7 @@ function WatchlistContent({ track }: { track: ReturnType<typeof useRequestActivi
                     className="relative block w-[85px] min-h-[120px] shrink-0"
                   >
                     <img
+                      loading="lazy"
                       src={item.image}
                       alt={item.title}
                       className="absolute inset-0 h-full w-full object-cover"

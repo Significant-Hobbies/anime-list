@@ -13,6 +13,7 @@ import { getMangaDetail, addToMangaWatchlist, getWatchlistTags } from '@/lib/api
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { trackActivated, trackCoreAction } from '@/lib/analytics';
+import { trackTitleStatusSaved } from '@/lib/title-status';
 import { DEFAULT_WATCH_TAGS, resolveTagColor } from '@/lib/watchStatus';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import { Badge } from '@/components/ui/badge';
@@ -147,6 +148,9 @@ export default function MangaDetailView({
     watchlistMutation.mutate(
       { status, tagColor },
       {
+        onSuccess: (result) => {
+          if (!isModal && result?.success === true) trackTitleStatusSaved('manga.status_saved');
+        },
         onError: () => reconcileFailedStatusSave(requestId, identityKey),
       }
     );

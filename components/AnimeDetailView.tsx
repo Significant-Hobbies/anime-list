@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import { useAuth } from '@/lib/auth';
 import { trackActivated, trackCoreAction, trackDiscoveryEvent } from '@/lib/analytics';
+import { trackTitleStatusSaved } from '@/lib/title-status';
 import { DEFAULT_WATCH_TAGS, resolveTagColor } from '@/lib/watchStatus';
 import { LoadingStatus, Skeleton } from '@/components/ui/loading-state';
 import { getAnimeDetailLinkState, getAnimeSearchReturnToLocation } from '@/lib/searchReturnTo';
@@ -254,6 +255,9 @@ export default function AnimeDetailView({
     watchlistMutation.mutate(
       { status, tagColor },
       {
+        onSuccess: (result) => {
+          if (!isModal && result?.success === true) trackTitleStatusSaved('anime.status_saved');
+        },
         onError: () => reconcileFailedStatusSave(requestId, identityKey),
       }
     );

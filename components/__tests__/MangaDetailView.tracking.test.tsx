@@ -23,15 +23,25 @@ vi.mock('@/lib/api', () => ({
   addToMangaWatchlist: async (ids: number[], status: string) => {
     state.write(ids, status);
     state.saved = { status };
+    return { success: true };
   },
 }));
 
-afterEach(cleanup);
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 it('requires an explicit manga status after inline sign-in and restores it only for the reader', async () => {
+  const track = vi.fn();
+  vi.stubGlobal('appHealth', { track });
   const detail = () => (
     <QueryProvider>
-      <MangaDetailView malId={17} isModal />
+      <MangaDetailView malId={17} />
     </QueryProvider>
   );
   const view = render(detail());
@@ -43,8 +53,10 @@ it('requires an explicit manga status after inline sign-in and restores it only 
   view.rerender(detail());
   fireEvent.click(await screen.findByRole('button', { name: 'Add to watchlist' }));
   expect(state.write).not.toHaveBeenCalled();
+  expect(track).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   await vi.waitFor(() => expect(state.write).toHaveBeenCalledWith([17], 'Done'));
+  await vi.waitFor(() => expect(track.mock.calls).toEqual([['manga.status_saved']]));
   view.unmount();
 
   const restored = render(detail());
@@ -55,4 +67,5 @@ it('requires an explicit manga status after inline sign-in and restores it only 
   await screen.findByRole('group', { name: 'Save to watchlist' });
   expect(edit).not.toBeInTheDocument();
   expect(state.write).toHaveBeenCalledOnce();
+  expect(track).toHaveBeenCalledOnce();
 });

@@ -82,8 +82,12 @@ vi.mock('@/lib/api', () => ({
       throw new Error('save failed');
     }
     fixture.status = status;
+    return { success: true };
   },
-  removeFromWatchlist: vi.fn(),
+  removeFromWatchlist: async () => {
+    fixture.status = null;
+    return { success: true };
+  },
   updateAnimeNote: async (_malId: number, note: string) => {
     fixture.updateNote(note);
     if (fixture.failNote) throw new Error('note save failed');
@@ -106,7 +110,10 @@ beforeEach(() => {
   fixture.updateNote.mockClear();
   fixture.trackDiscoveryEvent.mockClear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const detail = (malId = 1) => (
   <QueryProvider>
@@ -328,4 +335,41 @@ it('clears an in-progress draft when the account identity changes', async () => 
     expect(screen.queryByDisplayValue('private account A draft')).not.toBeInTheDocument();
     expect(screen.queryByText('private account A draft')).not.toBeInTheDocument();
   });
+});
+
+it('does not count removing a title by selecting its active status', async () => {
+  const track = vi.fn();
+  vi.stubGlobal('appHealth', { track });
+  fixture.status = 'Done';
+  render(detailPage('/search'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit watchlist status: Done' }));
+  fireEvent.click(screen.getByRole('button', { name: /Done.*Remove/ }));
+  await waitFor(() => expect(fixture.status).toBeNull());
+  await screen.findByRole('button', { name: 'Add to watchlist' });
+  expect(fixture.add).not.toHaveBeenCalled();
+  expect(track).not.toHaveBeenCalled();
+});
+
+it('counts only the first confirmed title-page status save, including edits', async () => {
+  const track = vi.fn();
+  vi.stubGlobal('appHealth', { track });
+  fixture.status = 'Done';
+  fixture.failAdd = true;
+  const first = render(detailPage('/search'));
+  const change = async (from: string, to: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit watchlist status: ' + from }));
+    fireEvent.click(screen.getByRole('button', { name: to, exact: true }));
+  };
+  await change('Done', 'Watching');
+  await screen.findByText(/didn't save/);
+  expect(track).not.toHaveBeenCalled();
+  fixture.failAdd = false;
+  await change('Done', 'Watching');
+  await waitFor(() => expect(track.mock.calls).toEqual([['anime.status_saved']]));
+  first.unmount();
+  render(detailPage('/search'));
+  await change('Watching', 'Done');
+  await waitFor(() => expect(fixture.status).toBe('Done'));
+  expect(fixture.add).toHaveBeenCalledTimes(3);
+  expect(track).toHaveBeenCalledOnce();
 });
