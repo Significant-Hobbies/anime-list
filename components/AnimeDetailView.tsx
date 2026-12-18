@@ -1,5 +1,4 @@
 'use client';
-import { TitlePairLink } from './TitlePairLink';
 
 import { ResourceBoundary } from '@saas-maker/ui/blocks/resource-boundary';
 import { ErrorState } from '@saas-maker/ui/components/error-state';
@@ -21,6 +20,7 @@ import {
 import type { AnimeRelationItem } from '@/lib/types';
 import { cn, getAnimeDetailHref } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { TitlePairLink } from './TitlePairLink';
 import { WatchlistReturn } from './WatchlistReturn';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import { useAuth } from '@/lib/auth';
@@ -404,8 +404,8 @@ export default function AnimeDetailView({
                 {anime.title}
               </h2>
             )}
-            {!isModal && <TitlePairLink kind="anime" id={malId} />}
           </div>
+          {!isModal && <TitlePairLink kind="anime" id={malId} />}
         </div>
 
         {/* Main Content Layout */}

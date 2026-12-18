@@ -1,5 +1,4 @@
 'use client';
-import { TitlePairLink } from './TitlePairLink';
 
 import { ResourceBoundary } from '@saas-maker/ui/blocks/resource-boundary';
 import { ErrorState } from '@saas-maker/ui/components/error-state';
@@ -16,6 +15,7 @@ import { useAuth } from '@/lib/auth';
 import { trackActivated, trackCoreAction } from '@/lib/analytics';
 import { trackTitleStatusSaved } from '@/lib/title-status';
 import { DEFAULT_WATCH_TAGS, resolveTagColor } from '@/lib/watchStatus';
+import { TitlePairLink } from './TitlePairLink';
 import { WatchlistReturn } from './WatchlistReturn';
 import GoogleSignInButton from '@/components/GoogleSignInButton';
 import { Badge } from '@/components/ui/badge';
@@ -270,8 +270,8 @@ export default function MangaDetailView({
                 {manga.title}
               </h2>
             )}
-            {!isModal && <TitlePairLink kind="manga" id={malId} />}
           </div>
+          {!isModal && <TitlePairLink kind="manga" id={malId} />}
         </div>
 
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 md:gap-12">
