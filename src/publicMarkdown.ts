@@ -1,3 +1,4 @@
+import { titlePair } from './titlePairs';
 import { PRODUCTION_API_URL } from '../lib/apiConfig';
 import {
   DEFAULT_ANIME_ADVANCED_FILTERS,
@@ -88,6 +89,8 @@ async function renderPublicDetail(path: string, assets?: Fetcher) {
   const match = /^\/(anime|manga)\/(\d+)$/.exec(path);
   if (!match) throw new Error('Invalid public detail path');
   const kind = match[1];
+  const pair = titlePair(kind, Number(match[2]));
+  const link = pair ? `[${pair.label}](${ORIGIN}${pair.href})\n\n` : '';
   const snapshot = assets
     ? await (kind === 'anime' ? getAnimeEntry : getMangaEntry)(Number(match[2]), assets)
     : null;
@@ -102,14 +105,14 @@ async function renderPublicDetail(path: string, assets?: Fetcher) {
       `# ${label(entry.title)}\n\nCanonical: ${ORIGIN}${path}\n\n` +
       `- **Type:** ${entry.type}\n- **Year:** ${entry.year}\n- **Genres:** ${entry.genres.join(', ')}\n\n` +
       `## Synopsis\n\n${entry.synopsis}\n\n` +
-      `Source: [MyAnimeList](https://myanimelist.net/${kind}/${entry.id}). Public catalog snapshot committed 12 February 2026; scores and availability may have changed.\n\n[Title catalog](${ORIGIN}/catalog)\n`
+      `${link}Source: [MyAnimeList](https://myanimelist.net/${kind}/${entry.id}). Public catalog snapshot committed 12 February 2026; scores and availability may have changed.\n\n[Title catalog](${ORIGIN}/catalog)\n`
     );
   }
   const entry = data[kind] as PublicRecord;
   if (!entry || Number(entry.mal_id) !== Number(match[2]) || !entry.title)
     throw new Error('Invalid public detail');
   const title = label(entry.title_english || entry.title);
-  return `# ${title}\n\nCanonical: ${ORIGIN}${path}\n\n${entry.title_english && entry.title_english !== entry.title ? text(entry.title) + '\n\n' : ''}${entry.image ? `![${title}](${text(entry.image)})\n\n` : ''}${detailFacts(entry)}\n## Synopsis\n\n${text(entry.synopsis) || 'No synopsis available.'}\n${titleLinks(data.relations, 'Related titles', kind)}\n[MyAnimeList](${text(entry.url) || `https://myanimelist.net/${kind}/${match[2]}`}) · [Browse ${kind}](${ORIGIN}${kind === 'anime' ? '/search' : '/manga'})\n`;
+  return `# ${title}\n\nCanonical: ${ORIGIN}${path}\n\n${entry.title_english && entry.title_english !== entry.title ? text(entry.title) + '\n\n' : ''}${entry.image ? `![${title}](${text(entry.image)})\n\n` : ''}${detailFacts(entry)}\n## Synopsis\n\n${text(entry.synopsis) || 'No synopsis available.'}\n${titleLinks(data.relations, 'Related titles', kind)}\n${link}[MyAnimeList](${text(entry.url) || `https://myanimelist.net/${kind}/${match[2]}`}) · [Browse ${kind}](${ORIGIN}${kind === 'anime' ? '/search' : '/manga'})\n`;
 }
 
 function statsMarkdown(data: PublicRecord) {

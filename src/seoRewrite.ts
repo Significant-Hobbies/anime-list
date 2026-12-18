@@ -1,3 +1,4 @@
+import { titlePair } from './titlePairs';
 /**
  * Pure function: rewrite an SPA shell's HTML for a detail page.
  *
@@ -141,6 +142,7 @@ export function buildHeadBlock(entry: SeoEntry, kind: SeoKind, canonicalUrl: str
 // ── SSR summary ─────────────────────────────────────────────────────────
 
 export function buildSsrSummary(entry: SeoEntry, kind: SeoKind): string {
+  const pair = titlePair(kind, entry.id);
   const titleEsc = escapeHtml(entry.title);
   const synopsisEsc = escapeHtml(entry.synopsis || '');
   const kindLabel = kind === 'anime' ? 'Anime' : 'Manga';
@@ -168,6 +170,7 @@ export function buildSsrSummary(entry: SeoEntry, kind: SeoKind): string {
     `  <p><strong>${kindLabel}</strong> — discover, filter, and track on Anime List.</p>`,
     `  <p style="white-space:pre-line;">${synopsisEsc}</p>`,
     facts.length ? `  <dl>${facts.join('')}</dl>` : '',
+    pair ? `  <p><a href="${pair.href}">${escapeHtml(pair.label)}</a></p>` : '',
     `  <p>Source: <a href="https://myanimelist.net/${kind}/${entry.id}">MyAnimeList ${kind} #${entry.id}</a>. Public catalog snapshot committed 12 February 2026; scores and availability may have changed. <a href="/${kind}/${entry.id}.md">Read as Markdown</a>.</p>`,
     '</article>',
   ]
