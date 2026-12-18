@@ -194,3 +194,23 @@ it('unknown Markdown paths cannot advertise off-origin canonicals', async () => 
     expect(response?.headers.get('link')).toContain(origin + '/llms.txt');
   }
 });
+
+it.each([true, false])(
+  'links the paired title with one upstream read (available: %s)',
+  async (available) => {
+    const upstream = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        available
+          ? Response.json({ anime: { mal_id: 5114, title: 'Fullmetal Alchemist: Brotherhood' } })
+          : new Response('', { status: 503 })
+      );
+    try {
+      const body = await renderPublicMarkdown('/anime/5114', assets);
+      expect(body).toContain(`[Manga · Fullmetal Alchemist](${origin}/manga/25)`);
+      expect(upstream).toHaveBeenCalledTimes(1);
+    } finally {
+      upstream.mockRestore();
+    }
+  }
+);

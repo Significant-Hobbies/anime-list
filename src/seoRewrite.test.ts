@@ -282,3 +282,17 @@ it('preserves literal replacement tokens in public source text', () => {
   expect(result).toContain('Literal $&amp; and $` source text');
   expect(result.match(/<title>/g)).toHaveLength(1);
 });
+
+it.each([
+  [5114, 25],
+  [33, 2],
+  [1535, 21],
+  [16498, 23390],
+])('links anime %i and manga %i both ways without crossing ID namespaces', (anime, manga) => {
+  const summary = (id: number, kind: 'anime' | 'manga') =>
+    buildSsrSummary({ ...animeEntry, id }, kind);
+  expect(summary(anime, 'anime')).toContain(`href="/manga/${manga}"`);
+  expect(summary(manga, 'manga')).toContain(`href="/anime/${anime}"`);
+  expect(summary(anime, 'manga')).not.toContain('>Anime ·');
+  expect(summary(manga, 'anime')).not.toContain('>Manga ·');
+});

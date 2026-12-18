@@ -1,4 +1,5 @@
-'use client';
+import { TitlePairLink } from './TitlePairLink';
+('use client');
 
 import { ResourceBoundary } from '@saas-maker/ui/blocks/resource-boundary';
 import { ErrorState } from '@saas-maker/ui/components/error-state';
@@ -269,6 +270,7 @@ export default function MangaDetailView({
                 {manga.title}
               </h2>
             )}
+            {!isModal && <TitlePairLink kind="manga" id={malId} />}
           </div>
         </div>
 
