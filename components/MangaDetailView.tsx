@@ -57,9 +57,9 @@ function LoadingSkeleton({ isModal = false }: { isModal?: boolean }) {
         </div>
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 md:gap-12">
-        <div className="lg:col-span-4 space-y-8">
+        <div className="flex flex-col gap-8 lg:col-span-4 lg:block lg:space-y-8">
           <Skeleton className="aspect-[2/3] w-full" />
-          <Skeleton className="h-12" />
+          <Skeleton className={cn('h-12', !isModal && 'max-lg:order-first')} />
         </div>
         <div className="lg:col-span-8 space-y-8">
           <Skeleton className="h-8 w-2/3" />
@@ -275,7 +275,7 @@ export default function MangaDetailView({
         </div>
 
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 md:gap-12">
-          <div className="lg:col-span-4 space-y-8">
+          <div className="flex flex-col gap-8 lg:col-span-4 lg:block lg:space-y-8">
             <div className="relative aspect-[2/3] w-full rounded-sm overflow-hidden bg-surface-container-low border border-outline/10 shadow-2xl">
               {manga.image ? (
                 <img
@@ -287,7 +287,7 @@ export default function MangaDetailView({
               ) : null}
             </div>
 
-            <div className="relative">
+            <div className={cn('relative', !isModal && 'max-lg:order-first')}>
               {!user ? (
                 <div
                   role="group"
