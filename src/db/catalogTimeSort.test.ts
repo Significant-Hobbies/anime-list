@@ -101,6 +101,13 @@ it('enriches only saved IDs in one indexed read, retaining missing titles and no
     plan.some((row) => String(row.detail).includes('SEARCH c USING INTEGER PRIMARY KEY'))
   ).toBe(true);
   expect(await getEnrichedAnimeWatchlist('empty')).toEqual([]);
+  expect(animeStore.freshCatalog()).toBeUndefined();
+  await animeStore.getAnimeList();
+  expect(await getEnrichedAnimeWatchlist('reader', animeStore.freshCatalog())).toEqual(items);
+  expect(statementsRead.at(-1)).not.toContain('anime_data');
+  expect(await getEnrichedAnimeWatchlist('empty', animeStore.freshCatalog())).toEqual([]);
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_001);
+  expect(animeStore.freshCatalog()).toBeUndefined();
 });
 
 it('starts the personal read before a cold catalog resolves', async () => {

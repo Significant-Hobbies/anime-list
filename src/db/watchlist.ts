@@ -1,3 +1,4 @@
+import type { AnimeItem } from '../types/anime';
 import type { ExternalWatchlistEntry } from '../watchlistSync';
 import { getDb } from './client';
 import type {
@@ -287,34 +288,46 @@ export async function deleteUserTag(
 
 // Anime watchlist
 
-// Keep this on the primary so a just-saved entry is visible immediately.
-export async function getEnrichedAnimeWatchlist(userId: string) {
+// Always read personal data from the primary. Only public catalog fields can be reused.
+export async function getEnrichedAnimeWatchlist(userId: string, catalog?: readonly AnimeItem[]) {
+  const columns = catalog
+    ? ''
+    : `, c.title, c.title_english, c.image, c.score, c.year,
+             c.type, c.episodes, c.members, c.genres, c.url`;
+  const join = catalog
+    ? ''
+    : 'LEFT JOIN anime_data c ON c.mal_id = aw.mal_id AND CAST(c.mal_id AS TEXT) = aw.mal_id';
   const { rows } = await getDb().execute({
     sql: `
-      SELECT aw.mal_id, ut.name AS watch_status, aw.note, aw.title AS saved_title,
-             c.title, c.title_english, c.image, c.score, c.year, c.type, c.episodes,
-             c.members, c.genres, c.url
+      SELECT aw.mal_id, ut.name AS watch_status, aw.note, aw.title AS saved_title ${columns}
       FROM anime_watchlist aw
       JOIN user_tags ut ON ut.id = aw.tag_id AND ut.user_id = aw.user_id
-      LEFT JOIN anime_data c ON c.mal_id = aw.mal_id AND CAST(c.mal_id AS TEXT) = aw.mal_id
+      ${join}
       WHERE aw.user_id = ?
     `,
     args: [userId],
   });
-  return rows.map((row) => ({
-    mal_id: row.mal_id as string,
-    watchStatus: (row.watch_status as string).trim(),
-    note: row.note || undefined,
-    title: row.title_english || row.title || row.saved_title || `ID: ${row.mal_id}`,
-    image: row.image || undefined,
-    score: row.score || undefined,
-    year: row.year || undefined,
-    type: row.type || undefined,
-    episodes: row.episodes || undefined,
-    members: row.members || undefined,
-    genres: Object.keys(JSON.parse((row.genres as string) || '{}')),
-    url: row.url ?? undefined,
-  }));
+  const cached = catalog && new Map(catalog.map((anime) => [String(anime.mal_id), anime]));
+  return rows.map((row) => {
+    const id = row.mal_id as string;
+    const anime = cached?.get(id) ?? row;
+    const genres =
+      typeof anime.genres === 'string' ? JSON.parse(anime.genres || '{}') : anime.genres;
+    return {
+      mal_id: id,
+      watchStatus: (row.watch_status as string).trim(),
+      note: row.note || undefined,
+      title: anime.title_english || anime.title || row.saved_title || `ID: ${id}`,
+      image: anime.image || undefined,
+      score: anime.score || undefined,
+      year: anime.year || undefined,
+      type: anime.type || undefined,
+      episodes: anime.episodes || undefined,
+      members: anime.members || undefined,
+      genres: Object.keys(genres ?? {}),
+      url: anime.url ?? undefined,
+    };
+  });
 }
 
 export async function getAnimeWatchlist(userId: string = 'default'): Promise<WatchlistData | null> {

@@ -35,6 +35,11 @@ class AnimeStore {
     this.lastLoadedAt = Date.now();
   }
 
+  freshCatalog(): readonly AnimeItem[] | undefined {
+    if (!this.animeList.length || Date.now() - this.lastLoadedAt > this.CACHE_TTL) return;
+    return this.animeList;
+  }
+
   async getAnimeList(): Promise<AnimeItem[]> {
     const now = Date.now();
     const isExpired = now - this.lastLoadedAt > this.CACHE_TTL;
