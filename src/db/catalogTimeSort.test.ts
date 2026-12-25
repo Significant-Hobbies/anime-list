@@ -1,5 +1,6 @@
-import { gzipSync } from 'node:zlib';
 // @vitest-environment node
+import { gzipSync } from 'node:zlib';
+import { cardColumns } from './searchCards';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
@@ -616,6 +617,33 @@ describe('database-first recommendations', () => {
     });
     expect(timings.some((t) => t.startsWith('unpack;'))).toBe(false);
   });
+
+  it.each([false, true])(
+    'repairs invalid nested JSON using the live generation (race=%s)',
+    async (race) => {
+      const bad = db.prepare(`SELECT ${cardColumns} FROM anime_data c WHERE mal_id=40`).get();
+      const corrupt = gzipSync(JSON.stringify([{ ...bad, genres: '{' }])).toString('base64');
+      db.prepare(
+        "UPDATE anime_search_summary SET payload=json_set(payload,'$.packed.cards',?)"
+      ).run(corrupt);
+      const client = getDb();
+      const execute = client.execute;
+      vi.spyOn(client, 'execute').mockImplementation(async (statement) => {
+        if (
+          race &&
+          typeof statement !== 'string' &&
+          statement.sql.startsWith('SELECT s.generation,c.mal_id')
+        )
+          db.exec('UPDATE anime_data SET members=1 WHERE mal_id=40');
+        return execute(statement);
+      });
+      const timings: string[] = [];
+      const search = coldDefaultSearch('reader', timings);
+      if (race) await expect(search).rejects.toThrow('Catalog changed');
+      else expect((await search)?.snapshot.defaults?.some((item) => item.mal_id === 40)).toBe(true);
+      expect(timings.some((t) => t.startsWith('repair;'))).toBe(true);
+    }
+  );
 
   it('uses both search indexes for the real default statements', async () => {
     const client = getDb();

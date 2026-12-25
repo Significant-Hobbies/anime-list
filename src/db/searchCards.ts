@@ -40,11 +40,29 @@ export async function packCards(generation: number) {
 }
 
 const fields = cardColumns.split(',').map((column) => column.trim().slice(2));
+const numeric = new Set([
+  'mal_id',
+  'episodes',
+  'score',
+  'scored_by',
+  'year',
+  'members',
+  'favorites',
+]);
+function validField(field: string, value: unknown) {
+  if (value === null) return true;
+  if (numeric.has(field)) return Number.isFinite(value);
+  if (typeof value !== 'string') return false;
+  if (field !== 'genres' && field !== 'themes') return true;
+  const tags = JSON.parse(value || '{}');
+  return tags !== null && typeof tags === 'object' && !Array.isArray(tags);
+}
 function validCard(row: DatabaseResult['rows'][number]) {
   return (
     Number.isSafeInteger(row?.mal_id) &&
     typeof row.title === 'string' &&
-    fields.every((field) => Object.hasOwn(row, field))
+    Object.keys(row).length === fields.length &&
+    fields.every((field) => validField(field, row[field]))
   );
 }
 
