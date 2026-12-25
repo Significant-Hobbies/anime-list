@@ -18,6 +18,7 @@ import {
   addDismissedAnime,
   deleteUserTag,
   getAnimeWatchlist,
+  getEnrichedAnimeWatchlist,
   getAnimeWatchlistEntry,
   getDismissedAnime,
   getMangaWatchlist,
@@ -821,35 +822,7 @@ app.get('/api/watchlist/recommendations', requireAuth, async (c) => {
 
 app.get('/api/watchlist/enriched', requireAuth, async (c) => {
   const user = c.get('user')!;
-  const watchlist = await getAnimeWatchlist(user.userId);
-
-  if (!watchlist) return c.json({ items: [] });
-
-  const allAnime = await animeStore.getAnimeList();
-  const animeMap = new Map(allAnime.map((a) => [a.mal_id.toString(), a]));
-
-  // Synopsis was historically included but is unused by the watchlist UI; on
-  // a 500-row list it added ~150 KB of body. Detail page fetches the full
-  // anime payload separately.
-  const items = Object.values(watchlist.anime)
-    .sort(compareWatchlistIds)
-    .map((entry) => {
-      const anime = animeMap.get(entry.id);
-      return {
-        mal_id: entry.id,
-        watchStatus: entry.status,
-        note: entry.note,
-        title: anime?.title_english || anime?.title || entry.title || `ID: ${entry.id}`,
-        image: anime?.image,
-        score: anime?.score,
-        year: anime?.year,
-        type: anime?.type,
-        episodes: anime?.episodes,
-        members: anime?.members,
-        genres: anime ? Object.keys(anime.genres) : [],
-        url: anime?.url,
-      };
-    });
+  const items = (await getEnrichedAnimeWatchlist(user.userId)).sort(compareWatchlistIds);
 
   const paginated = c.req.query('limit') !== undefined || c.req.query('offset') !== undefined;
   return c.json(

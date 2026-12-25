@@ -287,6 +287,36 @@ export async function deleteUserTag(
 
 // Anime watchlist
 
+// Keep this on the primary so a just-saved entry is visible immediately.
+export async function getEnrichedAnimeWatchlist(userId: string) {
+  const { rows } = await getDb().execute({
+    sql: `
+      SELECT aw.mal_id, ut.name AS watch_status, aw.note, aw.title AS saved_title,
+             c.title, c.title_english, c.image, c.score, c.year, c.type, c.episodes,
+             c.members, c.genres, c.url
+      FROM anime_watchlist aw
+      JOIN user_tags ut ON ut.id = aw.tag_id AND ut.user_id = aw.user_id
+      LEFT JOIN anime_data c ON c.mal_id = aw.mal_id AND CAST(c.mal_id AS TEXT) = aw.mal_id
+      WHERE aw.user_id = ?
+    `,
+    args: [userId],
+  });
+  return rows.map((row) => ({
+    mal_id: row.mal_id as string,
+    watchStatus: (row.watch_status as string).trim(),
+    note: row.note || undefined,
+    title: row.title_english || row.title || row.saved_title || `ID: ${row.mal_id}`,
+    image: row.image || undefined,
+    score: row.score || undefined,
+    year: row.year || undefined,
+    type: row.type || undefined,
+    episodes: row.episodes || undefined,
+    members: row.members || undefined,
+    genres: Object.keys(JSON.parse((row.genres as string) || '{}')),
+    url: row.url ?? undefined,
+  }));
+}
+
 export async function getAnimeWatchlist(userId: string = 'default'): Promise<WatchlistData | null> {
   const db = getDb();
   const result = await db.execute({

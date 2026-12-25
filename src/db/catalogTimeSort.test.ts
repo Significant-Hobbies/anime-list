@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAllAnime, getSimpleAnimeSearchPage } from './animeData';
 import { getAllManga } from './mangaData';
+import { getEnrichedAnimeWatchlist } from './watchlist';
 import { setDbClient, type DatabaseStatement } from './client';
 import { getScoreSortedList } from '../utils/statistics';
 import { filterRequestSchema } from '../validators/animeFilters';
@@ -68,6 +69,54 @@ afterEach(() => {
   animeStore.clearStore();
   mangaStore.clearStore();
   db.close();
+});
+
+it('enriches only saved IDs in one indexed read, retaining missing titles and notes', async () => {
+  db.exec(`
+    UPDATE anime_data SET title_english='English', genres='{"Action":1}', score=8 WHERE mal_id=10;
+    INSERT INTO user_tags(id,user_id,name) VALUES ('a','reader',' Done '), ('b','other','Watching');
+    INSERT INTO anime_watchlist(user_id,mal_id,tag_id,title,note) VALUES
+      ('reader','10','a','Saved','keep'), ('reader','900','a','Removed',NULL),
+      ('reader','999','a',NULL,NULL), ('other','20','b','Private','other');
+  `);
+  const items = await getEnrichedAnimeWatchlist('reader');
+  expect(items).toHaveLength(3);
+  expect(items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        mal_id: '10',
+        title: 'English',
+        score: 8,
+        genres: ['Action'],
+        watchStatus: 'Done',
+        note: 'keep',
+      }),
+      expect.objectContaining({ mal_id: '900', title: 'Removed', genres: [] }),
+      expect.objectContaining({ mal_id: '999', title: 'ID: 999', genres: [] }),
+    ])
+  );
+  expect(statementsRead).toHaveLength(1);
+  const plan = db.prepare('EXPLAIN QUERY PLAN ' + statementsRead[0]).all('reader');
+  expect(
+    plan.some((row) => String(row.detail).includes('SEARCH c USING INTEGER PRIMARY KEY'))
+  ).toBe(true);
+  expect(await getEnrichedAnimeWatchlist('empty')).toEqual([]);
+});
+
+it('starts the personal read before a cold catalog resolves', async () => {
+  const catalog = await getAllAnime();
+  let finish!: (value: typeof catalog) => void;
+  vi.spyOn(animeStore, 'getAnimeList').mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  const request = filterRequestSchema.parse({ filters: [], hideWatched: ['Done'] });
+  const pending = executeSearch({ ...request, userId: 'reader' });
+  const started = statementsRead.some((sql) => sql.includes('FROM anime_watchlist'));
+  finish(catalog);
+  await pending;
+  expect(started).toBe(true);
 });
 
 describe('anime discovery eligibility and franchise ranking', () => {
