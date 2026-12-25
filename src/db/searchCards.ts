@@ -1,6 +1,8 @@
 import {
   DEFAULT_ANIME_ADVANCED_FILTERS,
   DEFAULT_ANIME_MIN_MEMBERS,
+  DEFAULT_ANIME_MIN_SCORE,
+  DEFAULT_ANIME_MIN_YEAR,
 } from '../../lib/animeSearchDefaults';
 import type { Filter } from '../types/anime';
 import { buildAnimeSearchWhere } from './animeData';
@@ -55,12 +57,28 @@ function validField(field: string, value: unknown) {
   if (typeof value !== 'string') return false;
   if (field !== 'genres' && field !== 'themes') return true;
   const tags = JSON.parse(value || '{}');
-  return tags !== null && typeof tags === 'object' && !Array.isArray(tags);
+  return (
+    tags !== null &&
+    typeof tags === 'object' &&
+    !Array.isArray(tags) &&
+    Object.values(tags).every(Number.isFinite)
+  );
 }
+function eligible(row: DatabaseResult['rows'][number]) {
+  return (
+    Number(row.score) >= DEFAULT_ANIME_MIN_SCORE &&
+    Number(row.year) >= DEFAULT_ANIME_MIN_YEAR &&
+    (Number(row.members) >= DEFAULT_ANIME_MIN_MEMBERS ||
+      String(row.status).toLowerCase() === 'currently airing')
+  );
+}
+
 function validCard(row: DatabaseResult['rows'][number]) {
   return (
     Number.isSafeInteger(row?.mal_id) &&
     typeof row.title === 'string' &&
+    typeof row.url === 'string' &&
+    eligible(row) &&
     Object.keys(row).length === fields.length &&
     fields.every((field) => validField(field, row[field]))
   );
@@ -74,5 +92,7 @@ export async function unpackCards(value: string): Promise<DatabaseResult['rows']
   const rows: unknown = await new Response(stream).json();
   if (!Array.isArray(rows) || !rows.length || !rows.every(validCard))
     throw new Error('Invalid public search projection');
+  if (new Set(rows.map((row) => row.mal_id)).size !== rows.length)
+    throw new Error('Duplicate public search cards');
   return rows;
 }

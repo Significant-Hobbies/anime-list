@@ -618,6 +618,26 @@ describe('database-first recommendations', () => {
     expect(timings.some((t) => t.startsWith('unpack;'))).toBe(false);
   });
 
+  it.each([
+    { url: null },
+    { score: null },
+    { year: null },
+    { themes: '{"Bogus":{}}' },
+    { genres: '{"Bogus":"bad"}' },
+    { members: null },
+  ])('repairs bad card fields %j', async (edit) => {
+    const row = db.prepare(`SELECT ${cardColumns} FROM anime_data c WHERE mal_id=40`).get();
+    const data = gzipSync(
+      JSON.stringify([{ ...row, status: 'Finished Airing', ...edit }])
+    ).toString('base64');
+    db.prepare("UPDATE anime_search_summary SET payload=json_set(payload,'$.packed.cards',?)").run(
+      data
+    );
+    const timings: string[] = [];
+    await coldDefaultSearch('reader', timings);
+    expect(timings.some((t) => t.startsWith('repair;'))).toBe(true);
+  });
+
   it.each([false, true])(
     'repairs invalid nested JSON using the live generation (race=%s)',
     async (race) => {
