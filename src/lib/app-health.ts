@@ -133,6 +133,25 @@ function routeFor(pathname: string): string | null {
   return PARAMETERIZED_ROUTES.find(([pattern]) => pattern.test(p))?.[1] ?? null;
 }
 
+// Keep sampled failures separate from endpoint totals and rates. One background
+// delivery per five minutes per active isolate, even during a sustained outage.
+let nextFailureAt = 0;
+
+function reportFailure(request: Request, status: number, env: HealthEnv, ctx?: ExecutionContext) {
+  if (status < 500 || env?.APP_HEALTH_ENDPOINT_TELEMETRY !== undefined || !ctx) return;
+  const now = Date.now();
+  if (now < nextFailureAt) return;
+  try {
+    const key = env?.APP_HEALTH_INGEST_KEY?.trim();
+    const route = routeFor(new URL(request.url).pathname);
+    if (!key || !route) return;
+    nextFailureAt = now + 300_000;
+    ctx.waitUntil(createPing({ key }).error('request.failed', { props: { route, status } }));
+  } catch {
+    // Optional logging cannot change the response.
+  }
+}
+
 export function observeRequest(
   request: Request,
   response: Response,
@@ -141,7 +160,10 @@ export function observeRequest(
   ctx?: ExecutionContext
 ): void {
   // Routine traffic, including crawlers, should not create App Health writes by default.
-  if (env?.APP_HEALTH_ENDPOINT_TELEMETRY !== '1') return;
+  if (env?.APP_HEALTH_ENDPOINT_TELEMETRY !== '1') {
+    reportFailure(request, response.status, env, ctx);
+    return;
+  }
   const key =
     typeof env?.APP_HEALTH_INGEST_KEY === 'string' ? env.APP_HEALTH_INGEST_KEY.trim() : '';
   const route = routeFor(new URL(request.url).pathname);
