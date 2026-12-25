@@ -288,6 +288,11 @@ export async function deleteUserTag(
 
 // Anime watchlist
 
+function watchlistGenres(value: unknown) {
+  const genres = typeof value === 'string' ? JSON.parse(value || '{}') : value;
+  return Object.keys(genres ?? {});
+}
+
 // Always read personal data from the primary. Only public catalog fields can be reused.
 export async function getEnrichedAnimeWatchlist(userId: string, catalog?: readonly AnimeItem[]) {
   const columns = catalog
@@ -311,8 +316,6 @@ export async function getEnrichedAnimeWatchlist(userId: string, catalog?: readon
   return rows.map((row) => {
     const id = row.mal_id as string;
     const anime = cached?.get(id) ?? row;
-    const genres =
-      typeof anime.genres === 'string' ? JSON.parse(anime.genres || '{}') : anime.genres;
     return {
       mal_id: id,
       watchStatus: (row.watch_status as string).trim(),
@@ -324,7 +327,7 @@ export async function getEnrichedAnimeWatchlist(userId: string, catalog?: readon
       type: anime.type || undefined,
       episodes: anime.episodes || undefined,
       members: anime.members || undefined,
-      genres: Object.keys(genres ?? {}),
+      genres: watchlistGenres(anime.genres),
       url: anime.url ?? undefined,
     };
   });
