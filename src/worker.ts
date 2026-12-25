@@ -1316,12 +1316,16 @@ export default {
     const frozen = isWriteFrozenRequest('POST', env.WRITE_FREEZE);
     const anime = frozen
       ? animeStore.setAnimeList()
-      : refreshSearchSummary()
-          .then((catalog) => animeStore.setAnimeList(catalog))
-          .catch(() => {
-            console.warn('[search] Summary refresh failed, refreshing catalog only');
+      : refreshSearchSummary().then(
+          (catalog) => animeStore.setAnimeList(catalog),
+          (error: unknown) => {
+            console.warn(
+              '[search] Summary refresh failed, refreshing catalog only',
+              error instanceof Error ? error.name : 'unknown'
+            );
             return animeStore.setAnimeList();
-          });
+          }
+        );
     await Promise.all([anime, mangaStore.setMangaList()]);
     if (frozen) return;
     await refreshFranchiseIndex();

@@ -12,7 +12,7 @@ import { filterRequestSchema } from '../validators/animeFilters';
 import { mangaFilterRequestSchema } from '../validators/mangaFilters';
 import { mangaStore } from '../store/mangaStore';
 import { animeStore } from '../store/animeStore';
-import { openSearchSnapshot } from './searchSnapshot';
+import { getSearchSnapshot, searchHistory, openSearchSnapshot } from './searchSnapshot';
 import { refreshSearchSummary } from './searchSummary';
 import { DEFAULT_ANIME_ADVANCED_FILTERS } from '../../lib/animeSearchDefaults';
 import {
@@ -494,6 +494,34 @@ describe('database-first recommendations', () => {
     db.exec('UPDATE anime_data SET score=6 WHERE mal_id=20');
     expect(await searchWithSnapshot(request)).toEqual(await executeSearch(request));
     expect(await searchWithSnapshot(request)).toEqual(await executeSearch(request));
+  });
+
+  it('ignores partial payloads and never waits for an unrelated replacement on stale reads', async () => {
+    const prior = await getSearchSnapshot();
+    db.exec("UPDATE anime_search_summary SET model=NULL,payload='{'");
+    expect(await openSearchSnapshot()).toBeNull();
+    db.exec('UPDATE anime_data SET score=6 WHERE mal_id=20');
+    await refreshSearchSummary();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_001);
+    const client = getDb();
+    const batch = client.batch;
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    vi.spyOn(client, 'batch').mockImplementationOnce(async (statements, mode) => {
+      await gate;
+      return batch(statements, mode);
+    });
+    const replacement = getSearchSnapshot();
+    try {
+      await expect(searchHistory('reader', prior!)).rejects.toThrow('Catalog changed');
+    } finally {
+      resume();
+    }
+    const fresh = await replacement;
+    expect(fresh).toBeTruthy();
+    expect(await getSearchSnapshot()).toBe(fresh);
   });
 
   it('invalidates on a scoring change and rejects a racing refresh', async () => {

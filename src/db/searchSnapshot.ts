@@ -47,17 +47,22 @@ export async function openSearchSnapshot() {
 export type SearchCache = NonNullable<Awaited<ReturnType<typeof openSearchSnapshot>>>;
 const caches = new WeakMap<
   ReturnType<typeof getDb>,
-  { expires: number; value: Promise<SearchCache | null> }
+  { expires: number; value: Promise<SearchCache | null>; resolved: SearchCache | null }
 >();
 
 export async function getSearchSnapshot() {
   const db = getDb();
   const cached = caches.get(db);
   if (cached && cached.expires > Date.now()) return cached.value;
-  const entry = { value: openSearchSnapshot(), expires: Date.now() + 3_600_000 };
+  const entry = {
+    resolved: null as SearchCache | null,
+    value: openSearchSnapshot(),
+    expires: Date.now() + 3_600_000,
+  };
   caches.set(db, entry);
   try {
     const snapshot = await entry.value;
+    entry.resolved = snapshot;
     if (!snapshot) entry.expires = Date.now() + 60_000;
     return snapshot;
   } catch (error) {
@@ -163,7 +168,7 @@ export async function searchHistory(userId: string, cache: SearchCache) {
   });
   if (Number(rows[0]?.generation) !== cache.generation) {
     const entry = caches.get(db);
-    if (entry && (await entry.value) === cache && caches.get(db) === entry) caches.delete(db);
+    if (entry?.resolved === cache) caches.delete(db);
     throw new Error('Catalog changed during recommendation search');
   }
   const watchlist: WatchlistData = { user: { id: userId, name: userId }, anime: {} };
