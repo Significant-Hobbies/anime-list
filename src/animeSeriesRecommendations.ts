@@ -1,7 +1,10 @@
 import type { AnimeSeriesContext, AnimeSeriesEntry } from '../lib/types';
 import { getFranchiseWatchSignal, type getAnimeFranchiseIndex } from './animeFranchises';
+import { getCatalogTime } from './utils/catalogTime';
 import type { AnimeItem } from './types/anime';
 import type { WatchlistData } from './types/watchlist';
+
+const DISCOVERY_WINDOW = 20;
 
 type FranchiseIndex = Awaited<ReturnType<typeof getAnimeFranchiseIndex>>;
 type SeriesCandidate = { anime: AnimeItem; score: number };
@@ -101,5 +104,37 @@ export function seriesRecommendations(
     };
   }
 
-  return { groups, present };
+  // Only rearrange the leading window. Do this before pagination so a smaller
+  // page observes the same order and no title crosses the window boundary.
+  function page(offset: number, size: number, mixAt?: number) {
+    const end = offset + size;
+    if (mixAt === undefined || offset >= DISCOVERY_WINDOW) {
+      return groups.slice(offset, end).map(present);
+    }
+    const first = groups
+      .slice(0, DISCOVERY_WINDOW)
+      .map(present)
+      .map((item) => {
+        const { anime, series } = item;
+        const released = getCatalogTime(anime, 'released_at');
+        const ready =
+          !saved[anime.mal_id] &&
+          !series?.watchFirst &&
+          anime.status?.toLowerCase() !== 'not yet aired' &&
+          released !== undefined &&
+          released <= mixAt;
+        return { item, ready };
+      });
+    for (let i = 0; i < first.length; i += 2) {
+      const next = first.findIndex((entry, j) => j >= i && entry.ready);
+      if (next === -1) break;
+      if (next > i) first.splice(i, 0, ...first.splice(next, 1));
+    }
+    return first
+      .slice(offset, end)
+      .map(({ item }) => item)
+      .concat(groups.slice(DISCOVERY_WINDOW, end).map(present));
+  }
+
+  return { totalFiltered: groups.length, page };
 }

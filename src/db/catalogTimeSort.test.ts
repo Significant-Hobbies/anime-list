@@ -445,6 +445,33 @@ describe('database-first recommendations', () => {
     await refreshSearchSummary();
   });
 
+  it('promotes a new starting point before paging without losing saved or sequel results', async () => {
+    db.exec(`UPDATE anime_data SET aired_from='2024-01-01', year=2024, status='Finished Airing';
+      UPDATE anime_data SET score=9.9, scored_by=1000000 WHERE mal_id=30;
+      UPDATE anime_data SET status='Not yet aired', aired_from='2100-01-01' WHERE mal_id=60;
+      UPDATE anime_data SET members=10 WHERE mal_id IN (50,70);`);
+    await refreshSearchSummary();
+    const params = {
+      ...filterRequestSchema.parse({
+        sortBy: 'recommended',
+        filters: DEFAULT_ANIME_ADVANCED_FILTERS,
+        defaultPopularity: true,
+      }),
+      userId: 'other',
+    };
+    const page = await searchWithSnapshot(params);
+    const ids = page.filteredList.map((item) => item.id);
+    expect(ids.slice(0, 2)).toEqual([40, 30]);
+    expect([...ids].sort()).toEqual([20, 30, 40, 60]);
+    expect(page.filteredList.find((item) => item.id === 20)?.series?.watchFirst?.id).toBe(10);
+    for (const offset of [0, 1, 2, 3]) {
+      const part = await searchWithSnapshot({ ...params, pagesize: 1, offset });
+      expect(part.filteredList).toEqual(page.filteredList.slice(offset, offset + 1));
+    }
+    const custom = await searchWithSnapshot({ ...params, defaultPopularity: false });
+    expect(custom.filteredList[0].id).toBe(30);
+  });
+
   it('keeps directed and missing predecessors distinct from related titles', async () => {
     db.exec(`INSERT INTO assistant_franchise_edges VALUES
       (20,'prequel','anime',30,'Earlier'), (30,'side story','anime',40,'Side'),
