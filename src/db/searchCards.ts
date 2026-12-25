@@ -42,6 +42,34 @@ export async function packCards(generation: number) {
 }
 
 const fields = cardColumns.split(',').map((column) => column.trim().slice(2));
+// Keep the REAL score as a native column so SQLite's JSON formatting cannot
+// round a ranking input. One field list defines both the SQL and its decoder.
+const historyFields = fields.filter((field) => field !== 'score');
+const savedFields = 'aw.mal_id,aw.title,ut.name';
+export const historyProjection = {
+  ids: `json_array(${savedFields},c.mal_id) AS h`,
+  cards: `json_array(${savedFields}) AS h,c.score AS r, CASE WHEN c.mal_id IS NOT NULL THEN
+  json_array(${historyFields.map((field) => 'c.' + field).join(',')}) END AS card`,
+};
+
+export function expandHistoryRow(row: DatabaseResult['rows'][number]) {
+  const [saved_id, saved_title, tag_name, mal_id] = JSON.parse(String(row.h));
+  const result: Record<string, unknown> = {
+    generation: row.g,
+    saved_id,
+    saved_title,
+    tag_name,
+    mal_id,
+  };
+  if (row.card != null) {
+    const values = JSON.parse(String(row.card));
+    if (values.length !== historyFields.length) throw new Error('Incomplete history card');
+    for (const [i, field] of historyFields.entries()) result[field] = values[i];
+    result.score = row.r;
+  }
+  return result;
+}
+
 const numeric = new Set([
   'mal_id',
   'episodes',

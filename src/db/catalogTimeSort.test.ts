@@ -479,15 +479,17 @@ describe('database-first recommendations', () => {
     let saved: Record<string, unknown>[] = [];
     vi.spyOn(client, 'execute').mockImplementation(async (statement) => {
       const result = await execute(statement);
-      if (typeof statement !== 'string' && statement.sql.includes('AS saved_id'))
+      if (typeof statement !== 'string' && statement.sql.includes('json_array(aw.mal_id'))
         saved = result.rows;
       return result;
     });
     statementsRead.length = 0;
     const result = await coldDefaultSearch('reader');
     expect(statementsRead).toHaveLength(4);
-    expect(saved.find((row) => row.saved_id === '40')?.synopsis).toBeNull();
-    expect(saved.find((row) => row.saved_id === '10')?.synopsis).toBe('Distinct synopsis 10');
+    expect(saved.find((row) => JSON.parse(String(row.h))[0] === '40')?.card).toBeNull();
+    expect(saved.find((row) => JSON.parse(String(row.h))[0] === '10')?.card).toContain(
+      'Distinct synopsis 10'
+    );
     expect(result?.history.map((item) => item.synopsis)).toEqual([
       'Distinct synopsis 10',
       'Distinct synopsis 40',
@@ -503,6 +505,29 @@ describe('database-first recommendations', () => {
       watchlist: result?.watchlist,
     });
     expect(statementsRead).toHaveLength(5);
+  });
+
+  it('preserves exact scores, escaped text and nullable fields across compact history reads', async () => {
+    const score = 7.123456789012345;
+    const title = 'Saved "title" 🎬\nsecond line';
+    db.prepare(
+      'UPDATE anime_data SET score=?,title=?,title_english=NULL,synopsis=? WHERE mal_id=10'
+    ).run(score, title, title);
+    db.prepare("UPDATE anime_watchlist SET title=? WHERE user_id='reader' AND mal_id='10'").run(
+      title
+    );
+    await refreshSearchSummary();
+    const cold = (await coldDefaultSearch('reader'))!;
+    expect(cold.history.find((item) => item.mal_id === 10)).toMatchObject({
+      score,
+      title,
+      synopsis: title,
+    });
+    expect(cold.watchlist.anime['10'].title).toEqual(title);
+    expect(await searchHistory('reader', cold.snapshot)).toEqual({
+      watchlist: cold.watchlist,
+      history: cold.history,
+    });
   });
 
   it('overlaps cold reads, shares only public work and preserves all four personalized pages', async () => {
@@ -534,7 +559,7 @@ describe('database-first recommendations', () => {
     );
     try {
       expect(reads).toHaveBeenCalledTimes(1);
-      expect(statementsRead.filter((s) => s.includes('AS saved_id'))).toHaveLength(2);
+      expect(statementsRead.filter((s) => s.includes('json_array(aw.mal_id'))).toHaveLength(2);
       expect(statementsRead.filter((s) => s.includes('SELECT s.generation,c.mal_id'))).toHaveLength(
         1
       );
