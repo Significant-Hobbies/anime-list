@@ -13,13 +13,15 @@ function createFakeDatabase() {
   const sessionBatch = vi.fn(async (statements: unknown[]) =>
     statements.map(() => ({ results: [], meta: { changes: 0 } }))
   );
-  const session = { prepare, batch: sessionBatch, getBookmark: vi.fn(() => null) };
+  const session = { prepare, batch: sessionBatch, getBookmark: vi.fn((): string | null => null) };
   const withSession = vi.fn(() => session);
 
   return {
+    session,
     database: { prepare, batch, withSession } as unknown as D1Database,
     prepare,
     bind,
+    all,
     batch,
     sessionBatch,
     withSession,
@@ -53,16 +55,38 @@ describe('D1 database client', () => {
     expect(results.every((result) => result.rowsAffected === 1)).toBe(true);
   });
 
-  it('uses an unconstrained D1 session for read-only batches', async () => {
+  it('keeps regular read batches and private reads on the primary', async () => {
+    const fake = createFakeDatabase();
+    const client = createD1Client(fake.database);
+    await client.batch(['SELECT 1'], 'read');
+    await client.execute('SELECT 1');
+    expect(fake.batch).toHaveBeenCalledOnce();
+    expect(fake.all).toHaveBeenCalledOnce();
+    expect(fake.withSession).not.toHaveBeenCalled();
+  });
+  it('takes a bookmark from the primary for subsequent public queries', async () => {
+    const fake = createFakeDatabase();
+    fake.session.getBookmark.mockReturnValueOnce('recent');
+    const db = createD1Client(fake.database);
+    expect((await db.execute('SELECT 1', 'primary')).bookmark).toBe('recent');
+    expect(fake.withSession).toHaveBeenLastCalledWith('first-primary');
+    await db.batch(['SELECT 1'], { after: 'recent' });
+    expect(fake.withSession).toHaveBeenLastCalledWith('recent');
+  });
+
+  it('uses an unconstrained D1 session only for explicit public catalog reads', async () => {
     const fake = createFakeDatabase();
     const db = createD1Client(fake.database);
 
-    await db.batch(['SELECT 1', 'SELECT 2'], 'read');
+    await db.batch(['SELECT 1', 'SELECT 2'], 'public');
 
     expect(fake.withSession).toHaveBeenCalledOnce();
     expect(fake.withSession).toHaveBeenCalledWith('first-unconstrained');
     expect(fake.sessionBatch).toHaveBeenCalledOnce();
     expect(fake.batch).not.toHaveBeenCalled();
+    await db.execute('SELECT 1', { after: 'bookmark' });
+    expect(fake.withSession).toHaveBeenLastCalledWith('bookmark');
+    expect(fake.withSession).toHaveBeenCalledTimes(2);
   });
 });
 

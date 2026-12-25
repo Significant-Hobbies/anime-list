@@ -443,7 +443,7 @@ export async function getSimpleAnimeSearchPage({
         args: [...args, pagesize, offset],
       },
     ],
-    'read'
+    'public'
   );
 
   return {

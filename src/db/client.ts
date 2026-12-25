@@ -13,11 +13,18 @@ export interface DatabaseResult {
   rows: Record<string, unknown>[];
   rowsAffected: number;
   sqlMs?: number;
+  primary?: boolean;
+  bookmark?: string;
 }
 
+export type PublicRead = { after: string };
+
 export interface DatabaseClient {
-  execute(statement: DatabaseStatement): Promise<DatabaseResult>;
-  batch(statements: DatabaseStatement[], mode?: 'read' | 'write'): Promise<DatabaseResult[]>;
+  execute(statement: DatabaseStatement, mode?: 'primary' | PublicRead): Promise<DatabaseResult>;
+  batch(
+    statements: DatabaseStatement[],
+    mode?: 'read' | 'write' | 'public' | PublicRead
+  ): Promise<DatabaseResult[]>;
 }
 
 const D1_BATCH_SIZE = 100;
@@ -47,12 +54,13 @@ function prepare(
 
 function toResult(result: {
   results?: Record<string, unknown>[];
-  meta?: { changes?: number; timings?: { sql_duration_ms?: number } };
+  meta?: { changes?: number; served_by_primary?: boolean; timings?: { sql_duration_ms?: number } };
 }): DatabaseResult {
   return {
     rows: result.results ?? [],
     rowsAffected: result.meta?.changes ?? 0,
     sqlMs: result.meta?.timings?.sql_duration_ms,
+    primary: result.meta?.served_by_primary,
   };
 }
 
@@ -61,15 +69,24 @@ export function createD1Client(database: D1Database): DatabaseClient {
     throw new Error('Missing DB D1 binding');
   }
 
+  // Read-only is not sufficient for replica safety: library reads must
+  // observe edits immediately. Require an explicit public catalog opt-in.
+  const target = (mode?: string | PublicRead) => {
+    if (typeof mode === 'object') return database.withSession(mode.after);
+    return mode === 'public' ? database.withSession('first-unconstrained') : database;
+  };
   return {
-    async execute(statement) {
-      const result = await prepare(database, statement).all<Record<string, unknown>>();
-      return toResult(result);
+    async execute(statement, mode) {
+      const session = mode === 'primary' ? database.withSession('first-primary') : undefined;
+      const result = await prepare(session ?? target(mode), statement).all<
+        Record<string, unknown>
+      >();
+      return { ...toResult(result), bookmark: session?.getBookmark() ?? undefined };
     },
 
     async batch(statements, mode) {
       const results: DatabaseResult[] = [];
-      const queryTarget = mode === 'read' ? database.withSession('first-unconstrained') : database;
+      const queryTarget = target(mode);
       for (let offset = 0; offset < statements.length; offset += D1_BATCH_SIZE) {
         const chunk = statements.slice(offset, offset + D1_BATCH_SIZE);
         const chunkResults = await queryTarget.batch<Record<string, unknown>>(
