@@ -193,6 +193,7 @@ async function readDefaults(timings?: SearchTimings) {
     sql: `WITH s AS MATERIALIZED (
       SELECT generation, CASE WHEN model=1 THEN CASE
         WHEN json_extract(payload,'$.packed.generation')=generation
+         AND json_type(payload,'$.packed.cards')='text'
          AND json_extract(payload,'$.packed.key')=?
         THEN json_extract(payload,'$.packed.cards') END END AS packed
       FROM anime_search_summary WHERE singleton=1)
@@ -205,9 +206,20 @@ async function readDefaults(timings?: SearchTimings) {
   const row = result.rows[0];
   if (typeof row?.packed !== 'string') return result.rows;
   const decodeStart = performance.now();
-  const cards = await unpackCards(row.packed);
-  record(timings, 'unpack', decodeStart);
-  return [{ generation: row.generation }, ...cards];
+  try {
+    const cards = await unpackCards(row.packed);
+    record(timings, 'unpack', decodeStart);
+    return [{ generation: row.generation }, ...cards];
+  } catch {
+    // Only a corrupt pack warrants a second read. Validate its own generation.
+    const live = await getDb().execute({
+      sql: `SELECT s.generation,${cardColumns} FROM anime_search_summary s
+        LEFT JOIN anime_data c ON ${defaultPredicate} WHERE s.singleton=1`,
+      args: defaultWhere.args,
+    });
+    record(timings, 'repair', decodeStart, live);
+    return live.rows;
+  }
 }
 
 async function defaultCandidates(cache: SearchCache, timings?: SearchTimings) {

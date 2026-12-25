@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -589,6 +590,12 @@ describe('database-first recommendations', () => {
 
   it.each([
     "UPDATE anime_data SET members=1,image='edited.jpg' WHERE mal_id=40",
+    "UPDATE anime_search_summary SET payload=json_set(payload,'$.packed.cards',42)",
+    "UPDATE anime_search_summary SET payload=json_set(payload,'$.packed.cards','invalid')",
+    ...['[]', '[{}]', '{}', '[null]'].map(
+      (value) =>
+        `UPDATE anime_search_summary SET payload=json_set(payload,'$.packed.cards','${gzipSync(value).toString('base64')}')`
+    ),
     "UPDATE anime_search_summary SET payload=json_remove(payload,'$.packed')",
     "UPDATE anime_search_summary SET payload=json_set(payload,'$.packed.key','old')",
   ])('uses live rows when the projection is unavailable after %s', async (edit) => {

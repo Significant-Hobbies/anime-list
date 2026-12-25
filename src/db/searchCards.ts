@@ -27,6 +27,7 @@ export async function packCards(generation: number) {
     sql: `SELECT ${cardColumns} FROM anime_data c WHERE ${defaultPredicate}`,
     args: defaultWhere.args,
   });
+  if (!rows.length) return;
   const stream = new Blob([JSON.stringify(rows)])
     .stream()
     .pipeThrough(new CompressionStream('gzip'));
@@ -38,10 +39,22 @@ export async function packCards(generation: number) {
   return { generation, key: projectionKey, cards: btoa(binary) };
 }
 
-export async function unpackCards(value: string) {
+const fields = cardColumns.split(',').map((column) => column.trim().slice(2));
+function validCard(row: DatabaseResult['rows'][number]) {
+  return (
+    Number.isSafeInteger(row?.mal_id) &&
+    typeof row.title === 'string' &&
+    fields.every((field) => Object.hasOwn(row, field))
+  );
+}
+
+export async function unpackCards(value: string): Promise<DatabaseResult['rows']> {
   const binary = atob(value);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return (await new Response(stream).json()) as DatabaseResult['rows'];
+  const rows: unknown = await new Response(stream).json();
+  if (!Array.isArray(rows) || !rows.length || !rows.every(validCard))
+    throw new Error('Invalid public search projection');
+  return rows;
 }
