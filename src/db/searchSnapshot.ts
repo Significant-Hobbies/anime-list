@@ -9,6 +9,8 @@ import { isNumericField, type AnimeItem, type Filter } from '../types/anime';
 import type { WatchlistData } from '../types/watchlist';
 import {
   cardColumns,
+  expandHistoryRow,
+  historyProjection,
   defaultWhere,
   defaultPredicate,
   projectionKey,
@@ -312,9 +314,9 @@ async function readHistory(
     mode === 'parallel'
       ? `AND (CAST(c.mal_id AS TEXT)=aw.mal_id AND ${defaultPredicate}) IS NOT TRUE`
       : '';
+  const projection = mode === 'ids' ? historyProjection.ids : historyProjection.cards;
   const result = await db.execute({
-    sql: `SELECT s.generation,aw.mal_id AS saved_id,aw.title AS saved_title,ut.name AS tag_name,
-                ${mode === 'ids' ? 'c.mal_id' : cardColumns}
+    sql: `SELECT s.generation AS g,${projection}
          FROM anime_search_summary s
          LEFT JOIN anime_watchlist aw ON aw.user_id=?
          LEFT JOIN user_tags ut ON ut.id=aw.tag_id AND ut.user_id=aw.user_id
@@ -323,7 +325,7 @@ async function readHistory(
     args: mode === 'parallel' ? [userId, ...defaultWhere.args] : [userId],
   });
   record(timings, 'history', start, result);
-  return result.rows;
+  return result.rows.map(expandHistoryRow);
 }
 
 async function mapHistory(
