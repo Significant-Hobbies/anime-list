@@ -476,6 +476,35 @@ describe('database-first recommendations', () => {
     expect(JSON.stringify([...snapshot!.details.values()])).not.toContain('private');
   });
 
+  it('reuses public search cards but reads current notes, status, additions and missing titles per account', async () => {
+    const cold = await getEnrichedAnimeWatchlist('reader');
+    const snapshot = await getSearchSnapshot();
+    await searchHistory('reader', snapshot!);
+    statementsRead.length = 0;
+    expect(await getEnrichedAnimeWatchlist('reader')).toEqual(cold);
+    expect(statementsRead).toHaveLength(1);
+    expect(statementsRead[0]).not.toContain('c.image');
+    db.exec(`UPDATE anime_watchlist SET note='edited' WHERE user_id='reader' AND mal_id='10';
+      INSERT INTO anime_watchlist(user_id,mal_id,tag_id,title) VALUES ('reader','70','a','saved'),('reader','999','a','absent');
+      UPDATE user_tags SET name='Later' WHERE id='a'`);
+    expect(await getEnrichedAnimeWatchlist('reader')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ mal_id: '10', note: 'edited', watchStatus: 'Later' }),
+        expect.objectContaining({ mal_id: '70', title: 'Title 70' }),
+        expect.objectContaining({ mal_id: '999', title: 'absent' }),
+      ])
+    );
+    expect(await getEnrichedAnimeWatchlist('other')).toMatchObject([
+      { mal_id: '30', watchStatus: 'Watching', note: undefined },
+    ]);
+    db.exec("UPDATE anime_data SET title='Fresh name' WHERE mal_id=10");
+    expect(await getEnrichedAnimeWatchlist('reader')).toContainEqual(
+      expect.objectContaining({ mal_id: '10', title: 'Fresh name' })
+    );
+    expect(await getEnrichedAnimeWatchlist('empty')).toEqual([]);
+    expect(JSON.stringify([...snapshot!.details.values()])).not.toContain('edited');
+  });
+
   it('uses a complete multi-chunk profile, then falls back when its generation is invalid', async () => {
     db.prepare('UPDATE anime_data SET synopsis=? WHERE mal_id=10').run("Viewer's 🎬".repeat(3500));
     statementsRead.length = 0;
