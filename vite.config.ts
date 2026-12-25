@@ -1,3 +1,4 @@
+import { initialSearchBody, startPersonalizedSearch } from './lib/searchStartup';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 import path from 'node:path';
@@ -5,8 +6,14 @@ import tailwindcss from '@tailwindcss/vite';
 
 /** Fetch both lazy route levels alongside the entry script on direct search visits. */
 function preloadSearch(): Plugin {
+  let start = '';
   return {
     name: 'preload-search',
+    configResolved(config) {
+      if (!config.env.VITE_API_URL) {
+        start = `(${startPersonalizedSearch.toString()})(${JSON.stringify(initialSearchBody)});`;
+      }
+    },
     apply: 'build',
     transformIndexHtml: {
       order: 'post',
@@ -35,6 +42,7 @@ function preloadSearch(): Plugin {
             tag: 'script',
             injectTo: 'head',
             children: `if(location.pathname==='/search'||location.pathname==='/search/'){
+            ${start}
             for(const href of ${JSON.stringify(urls)}){
               const link=document.createElement('link');
               link.rel='modulepreload';link.crossOrigin='';link.href=href;

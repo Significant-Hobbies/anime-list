@@ -15,6 +15,7 @@ import type {
   EnrichedMangaWatchlistResponse,
   MangaDetailResponse,
 } from './types';
+import type { StartingSearch } from './searchStartup';
 import { getApiUrl } from './apiConfig';
 import { ApiError, CATALOG_UNAVAILABLE_CODE, CATALOG_UNAVAILABLE_MESSAGE } from './apiErrors';
 
@@ -32,8 +33,13 @@ function withCreds(init: RequestInit = {}): RequestInit {
   return { ...init, credentials: 'include' };
 }
 
-async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
-  const controller = timeoutMs ? new AbortController() : null;
+async function fetchJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs?: number,
+  startup?: StartingSearch
+): Promise<T> {
+  const controller = startup?.controller ?? (timeoutMs ? new AbortController() : null);
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
 
@@ -46,7 +52,7 @@ async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs?: number)
     }
   }
 
-  if (controller && timeoutMs) {
+  if (controller && timeoutMs && !startup) {
     timeoutId = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -54,11 +60,11 @@ async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs?: number)
   }
 
   try {
-    const res = await fetch(
-      url,
-      withCreds(controller ? { ...init, signal: controller.signal } : init)
-    );
+    startup?.check();
+    const res = await (startup?.response ??
+      fetch(url, withCreds(controller ? { ...init, signal: controller.signal } : init)));
 
+    startup?.check();
     if (res.status === 401) {
       if (typeof window !== 'undefined') {
         // Profile cache only — the cookie is the source of truth and the
@@ -79,6 +85,7 @@ async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs?: number)
         // Non-JSON upstream errors still get a stable status-based message.
       }
 
+      startup?.check();
       const message =
         code === CATALOG_UNAVAILABLE_CODE
           ? CATALOG_UNAVAILABLE_MESSAGE
@@ -87,18 +94,21 @@ async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs?: number)
     }
     // Await the body inside the try so the timeout and abort handling cover
     // the download, not just the response headers.
-    return (await res.json()) as T;
+    const data = (await res.json()) as T;
+    startup?.check();
+    return data;
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      if (!timedOut) throw error;
+    if (timedOut) {
       if (url.startsWith(`${BASE}/watch`))
         throw new DOMException('Watchlist request timed out.', 'TimeoutError');
-      const timeoutError = new TypeError('Search service timed out. Please try again.');
+      // Resource clients retry TypeError. The search has already used its full budget.
+      const timeoutError = new Error('Search service timed out. Please try again.');
       timeoutError.name = 'TimeoutError';
       throw timeoutError;
     }
     throw error;
   } finally {
+    startup?.cleanup();
     init?.signal?.removeEventListener('abort', onAbort);
     if (timeoutId) clearTimeout(timeoutId);
   }
@@ -130,27 +140,35 @@ export function searchAnime(
     includeWatched?: string[];
     warmWatchTags?: string[];
   } = {},
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  activity?: { accountId?: string; setStart: (time: number) => void }
 ): Promise<SearchResponse> {
+  const body = JSON.stringify({
+    filters,
+    pagesize: opts.pagesize ?? DEFAULT_PAGE_SIZE,
+    offset: opts.offset ?? 0,
+    sortBy: opts.sortBy,
+    airing: opts.airing ?? 'any',
+    defaultPopularity: opts.defaultPopularity,
+    hideWatched: opts.hideWatched ?? [],
+    includeWatched: opts.includeWatched ?? [],
+    warmWatchTags: opts.warmWatchTags,
+  });
+  const startup =
+    typeof window !== 'undefined' && API_URL === ''
+      ? window.claimInitialSearch?.(activity?.accountId, body)
+      : undefined;
+  if (startup) activity?.setStart(Math.round(performance.timeOrigin + startup.started));
   return fetchJson<SearchResponse | []>(
     `${BASE}/search`,
     {
       method: 'POST',
       headers: jsonHeaders,
       signal,
-      body: JSON.stringify({
-        filters,
-        pagesize: opts.pagesize ?? DEFAULT_PAGE_SIZE,
-        offset: opts.offset ?? 0,
-        sortBy: opts.sortBy,
-        airing: opts.airing ?? 'any',
-        defaultPopularity: opts.defaultPopularity,
-        hideWatched: opts.hideWatched ?? [],
-        includeWatched: opts.includeWatched ?? [],
-        warmWatchTags: opts.warmWatchTags,
-      }),
+      body,
     },
-    SEARCH_REQUEST_TIMEOUT_MS
+    SEARCH_REQUEST_TIMEOUT_MS,
+    startup
   ).then(normalizeSearchResponse);
 }
 

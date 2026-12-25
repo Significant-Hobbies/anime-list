@@ -356,14 +356,16 @@ async function loadAnimeSearch(
   request: AnimeSearchRequest,
   watchTags: string[],
   signal: AbortSignal,
-  cache: ReturnType<typeof useResourceQueryCache>
+  cache: ReturnType<typeof useResourceQueryCache>,
+  startup: { accountId?: string; setStart: (time: number) => void }
 ): Promise<SearchResponse> {
   const { filters, opts } = request;
   const warmWatchTags = shouldWarmTags(opts) ? watchTags : undefined;
   const { watchStatusPages, ...page } = await searchAnime(
     filters,
     { ...opts, warmWatchTags },
-    signal
+    signal,
+    startup
   );
   if (!signal.aborted) {
     for (const { hideWatched, ...result } of watchStatusPages ?? []) {
@@ -596,7 +598,9 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     queryKey: animeSearchQueryKey(activeRequest),
     enabled: !loading && !waitingForTitleTags,
     queryFn: ({ signal }) =>
-      track('POST /api/search', () => loadAnimeSearch(activeRequest, warmTags, signal, cache)),
+      track('POST /api/search', (setStart) =>
+        loadAnimeSearch(activeRequest, warmTags, signal, cache, { accountId: user?.id, setStart })
+      ),
     initialData:
       (cachedSelection ? filterKey : debouncedFilterKey) === initialSearchKey
         ? initialSearchData
