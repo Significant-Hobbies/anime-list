@@ -822,7 +822,9 @@ app.get('/api/watchlist/recommendations', requireAuth, async (c) => {
 
 app.get('/api/watchlist/enriched', requireAuth, async (c) => {
   const user = c.get('user')!;
-  const items = (await getEnrichedAnimeWatchlist(user.userId)).sort(compareWatchlistIds);
+  const items = (await getEnrichedAnimeWatchlist(user.userId, animeStore.freshCatalog())).sort(
+    compareWatchlistIds
+  );
 
   const paginated = c.req.query('limit') !== undefined || c.req.query('offset') !== undefined;
   return c.json(
