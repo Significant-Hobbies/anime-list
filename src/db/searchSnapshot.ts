@@ -8,10 +8,26 @@ import { AnimeField, FilterAction } from '../config';
 import { isNumericField, type AnimeItem, type Filter } from '../types/anime';
 import type { WatchlistData } from '../types/watchlist';
 import { buildAnimeSearchWhere, mapAnimeRow } from './animeData';
-import { getDb } from './client';
+import { getDb, type DatabaseResult } from './client';
+
+export type SearchTimings = string[];
+function record(
+  timings: SearchTimings | undefined,
+  stage: string,
+  start: number,
+  ...results: DatabaseResult[]
+) {
+  if (!timings) return;
+  timings.push(`${stage};dur=${Math.round(performance.now() - start)}`);
+  for (const [i, result] of results.entries()) {
+    if (result.sqlMs !== undefined)
+      timings.push(`${stage}_sql${i + 1};dur=${result.sqlMs.toFixed(2)}`);
+  }
+}
 
 // One bounded public snapshot per D1 client. No user ID, watch status or note is cached.
-export async function openSearchSnapshot() {
+export async function openSearchSnapshot(timings?: SearchTimings) {
+  const start = performance.now();
   const db = getDb();
   const [summary, links] = await db.batch(
     [
@@ -25,6 +41,7 @@ export async function openSearchSnapshot() {
     ],
     'write'
   );
+  record(timings, 'franchises', start, summary, links);
   const data = summary.rows[0]?.payload;
   if (typeof data !== 'string') return null;
   const names = new Map<number, { title: string }>();
@@ -50,19 +67,24 @@ const caches = new WeakMap<
   { expires: number; value: Promise<SearchCache | null>; resolved: SearchCache | null }
 >();
 
+function needsSearchSnapshot() {
+  const entry = caches.get(getDb());
+  return !entry || entry.expires <= Date.now();
+}
+
 // Watchlist reads must never initiate or wait on a recommendation snapshot.
 export function currentSearchSnapshot() {
   const entry = caches.get(getDb());
   return entry && entry.expires > Date.now() ? entry.resolved : null;
 }
 
-export async function getSearchSnapshot() {
+export async function getSearchSnapshot(timings?: SearchTimings) {
   const db = getDb();
   const cached = caches.get(db);
   if (cached && cached.expires > Date.now()) return cached.value;
   const entry = {
     resolved: null as SearchCache | null,
-    value: openSearchSnapshot(),
+    value: openSearchSnapshot(timings),
     expires: Date.now() + 3_600_000,
   };
   caches.set(db, entry);
@@ -102,11 +124,10 @@ function titlePrefilter(filters: Filter[], clauses: string[], args: (string | nu
 export async function searchCandidates(
   filters: Filter[],
   defaultPopularity: boolean,
-  cache: SearchCache
+  cache: SearchCache,
+  timings?: SearchTimings
 ) {
-  const defaults =
-    defaultPopularity && JSON.stringify(filters) === JSON.stringify(DEFAULT_ANIME_ADVANCED_FILTERS);
-  if (defaults && cache.defaults) return cache.defaults;
+  if (isDefaultSearch(filters, defaultPopularity)) return defaultCandidates(cache, timings);
   const numeric = filters
     .filter((f) => isNumericField(f.field) && !f.score_multiplier)
     .slice(0, 80);
@@ -117,10 +138,9 @@ export async function searchCandidates(
   const narrowedTitle = titlePrefilter(filters, clauses, args);
   const aliases = filters.some((f) => f.field === AnimeField.Title);
   const synopsis = filters.some((f) => f.field === AnimeField.Synopsis);
-  const fields =
-    defaults || narrowedTitle
-      ? 'c.*'
-      : `c.mal_id,c.title,c.title_english,c.score,c.scored_by,c.aired_from,c.year,c.status,c.members,c.genres,c.themes,
+  const fields = narrowedTitle
+    ? 'c.*'
+    : `c.mal_id,c.title,c.title_english,c.score,c.scored_by,c.aired_from,c.year,c.status,c.members,c.genres,c.themes,
  c.demographics,c.type,c.season,c.popularity,c.rank,c.episodes,c.favorites${synopsis ? ',c.synopsis' : ''}`;
   const { rows } = await getDb().execute({
     sql: `SELECT ${fields}${aliases ? ',m.aliases' : ''} FROM anime_data c
@@ -130,11 +150,80 @@ export async function searchCandidates(
   });
   const items = rows.map(mapAnimeRow);
   if (narrowedTitle) cacheDetails(cache, items);
-  if (defaults) {
-    cache.defaults = items;
-    cacheDetails(cache, items);
-  }
   return items;
+}
+
+export function isDefaultSearch(filters: Filter[], defaultPopularity?: boolean) {
+  return (
+    defaultPopularity && JSON.stringify(filters) === JSON.stringify(DEFAULT_ANIME_ADVANCED_FILTERS)
+  );
+}
+
+async function readDefaults(timings?: SearchTimings) {
+  const start = performance.now();
+  const where = buildAnimeSearchWhere(DEFAULT_ANIME_ADVANCED_FILTERS as Filter[], 'any')!;
+  // ORDER BY mal_id forces a full table scan. Use the year index and sort the
+  // matching subset locally before calculating recommendation scores.
+  const result = await getDb().execute({
+    sql: `SELECT s.generation,c.* FROM anime_search_summary s
+         LEFT JOIN anime_data c ON ${where.whereClause.slice(6)}
+           AND (members>=${DEFAULT_ANIME_MIN_MEMBERS} OR lower(status)='currently airing')
+         WHERE s.singleton=1`,
+    args: where.args,
+  });
+  record(timings, 'candidates', start, result);
+  return result.rows;
+}
+
+async function defaultCandidates(cache: SearchCache, timings?: SearchTimings) {
+  if (cache.defaults) return cache.defaults;
+  const inflight = pending.get(getDb());
+  if (inflight && (await inflight) === cache && cache.defaults) return cache.defaults;
+  return installDefaults(cache, await readDefaults(timings));
+}
+
+function validateGeneration(cache: SearchCache, rows: DatabaseResult['rows']) {
+  const db = getDb();
+  if (Number(rows[0]?.generation) !== cache.generation) {
+    const entry = caches.get(db);
+    if (entry?.resolved === cache) caches.delete(db);
+    throw new Error('Catalog changed during recommendation search');
+  }
+}
+
+function installDefaults(cache: SearchCache, rows: DatabaseResult['rows']) {
+  // The LEFT JOIN keeps the generation visible even for zero eligible titles.
+  validateGeneration(cache, rows);
+  const items = rows
+    .filter((row) => row.mal_id != null)
+    .map(mapAnimeRow)
+    .sort((a, b) => a.mal_id - b.mal_id);
+  cache.defaults = items;
+  cacheDetails(cache, items);
+  return items;
+}
+
+// Coalesce only public reads. Every request reads its own watchlist, even
+// when two accounts open the page during the same Worker startup.
+const pending = new WeakMap<ReturnType<typeof getDb>, Promise<SearchCache | null>>();
+
+async function prepareDefaults(timings?: SearchTimings) {
+  const [cache, rows] = await Promise.all([getSearchSnapshot(timings), readDefaults(timings)]);
+  if (cache) installDefaults(cache, rows);
+  return cache;
+}
+
+export async function coldDefaultSearch(userId: string, timings?: SearchTimings) {
+  const db = getDb();
+  let shared = pending.get(db);
+  if (!shared) {
+    if (!needsSearchSnapshot()) return;
+    shared = prepareDefaults(timings).finally(() => pending.delete(db));
+    pending.set(db, shared);
+  }
+  const [snapshot, saved] = await Promise.all([shared, readHistory(userId, false, timings)]);
+  if (!snapshot) return;
+  return { snapshot, ...(await mapHistory(userId, snapshot, false, saved)) };
 }
 
 export async function loadCards(ids: number[], cache: SearchCache | null) {
@@ -157,12 +246,17 @@ export async function loadCards(ids: number[], cache: SearchCache | null) {
   return cards;
 }
 
-export async function searchHistory(userId: string, cache: SearchCache) {
+export async function searchHistory(userId: string, cache: SearchCache, timings?: SearchTimings) {
   const warm = cache.details.size > 0;
+  return mapHistory(userId, cache, warm, await readHistory(userId, warm, timings));
+}
+
+async function readHistory(userId: string, warm: boolean, timings?: SearchTimings) {
+  const start = performance.now();
   const db = getDb();
   // Preserve all saved IDs, including titles absent from the catalog. Only
   // the public c.* projection is passed through mapAnimeRow into the cache.
-  const { rows } = await db.execute({
+  const result = await db.execute({
     sql: `SELECT s.generation,aw.mal_id AS saved_id,aw.title AS saved_title,ut.name AS tag_name,
                 ${warm ? 'c.mal_id' : 'c.*'}
          FROM anime_search_summary s
@@ -172,11 +266,17 @@ export async function searchHistory(userId: string, cache: SearchCache) {
          WHERE s.singleton=1`,
     args: [userId],
   });
-  if (Number(rows[0]?.generation) !== cache.generation) {
-    const entry = caches.get(db);
-    if (entry?.resolved === cache) caches.delete(db);
-    throw new Error('Catalog changed during recommendation search');
-  }
+  record(timings, 'history', start, result);
+  return result.rows;
+}
+
+async function mapHistory(
+  userId: string,
+  cache: SearchCache,
+  warm: boolean,
+  rows: DatabaseResult['rows']
+) {
+  validateGeneration(cache, rows);
   const watchlist: WatchlistData = { user: { id: userId, name: userId }, anime: {} };
   const saved = rows.filter((row) => row.tag_name != null);
   for (const row of saved) {

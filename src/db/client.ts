@@ -12,6 +12,7 @@ export type DatabaseStatement =
 export interface DatabaseResult {
   rows: Record<string, unknown>[];
   rowsAffected: number;
+  sqlMs?: number;
 }
 
 export interface DatabaseClient {
@@ -46,11 +47,12 @@ function prepare(
 
 function toResult(result: {
   results?: Record<string, unknown>[];
-  meta?: { changes?: number };
+  meta?: { changes?: number; timings?: { sql_duration_ms?: number } };
 }): DatabaseResult {
   return {
     rows: result.results ?? [],
     rowsAffected: result.meta?.changes ?? 0,
+    sqlMs: result.meta?.timings?.sql_duration_ms,
   };
 }
 

@@ -31,6 +31,8 @@ export function withTiming(
     // Add Server-Timing header
     const headers = new Headers(response.headers);
     const timings = [`app;dur=${Math.round(duration)}`];
+    const routeTimings = headers.get('Server-Timing');
+    if (routeTimings) timings.push(routeTimings);
     const stages = statsStages.get(request);
     if (stages) {
       timings.push(`edge_cache;desc="${stages.edge_cache}"`);
