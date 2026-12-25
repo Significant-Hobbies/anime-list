@@ -165,8 +165,10 @@ async function readDefaults(timings?: SearchTimings) {
   // ORDER BY mal_id forces a full table scan. Use the year index and sort the
   // matching subset locally before calculating recommendation scores.
   const result = await getDb().execute({
-    sql: `SELECT c.*, (SELECT generation FROM anime_search_summary WHERE singleton=1) AS generation
-         FROM anime_data c ${where.whereClause} AND (members>=${DEFAULT_ANIME_MIN_MEMBERS} OR lower(status)='currently airing')`,
+    sql: `SELECT s.generation,c.* FROM anime_search_summary s
+         LEFT JOIN anime_data c ON ${where.whereClause.slice(6)}
+           AND (members>=${DEFAULT_ANIME_MIN_MEMBERS} OR lower(status)='currently airing')
+         WHERE s.singleton=1`,
     args: where.args,
   });
   record(timings, 'candidates', start, result);
@@ -180,10 +182,22 @@ async function defaultCandidates(cache: SearchCache, timings?: SearchTimings) {
   return installDefaults(cache, await readDefaults(timings));
 }
 
+function validateGeneration(cache: SearchCache, rows: DatabaseResult['rows']) {
+  const db = getDb();
+  if (Number(rows[0]?.generation) !== cache.generation) {
+    const entry = caches.get(db);
+    if (entry?.resolved === cache) caches.delete(db);
+    throw new Error('Catalog changed during recommendation search');
+  }
+}
+
 function installDefaults(cache: SearchCache, rows: DatabaseResult['rows']) {
-  if (rows.length && Number(rows[0].generation) !== cache.generation)
-    throw new Error('Catalog changed during candidate read');
-  const items = rows.map(mapAnimeRow).sort((a, b) => a.mal_id - b.mal_id);
+  // The LEFT JOIN keeps the generation visible even for zero eligible titles.
+  validateGeneration(cache, rows);
+  const items = rows
+    .filter((row) => row.mal_id != null)
+    .map(mapAnimeRow)
+    .sort((a, b) => a.mal_id - b.mal_id);
   cache.defaults = items;
   cacheDetails(cache, items);
   return items;
@@ -262,12 +276,7 @@ async function mapHistory(
   warm: boolean,
   rows: DatabaseResult['rows']
 ) {
-  const db = getDb();
-  if (Number(rows[0]?.generation) !== cache.generation) {
-    const entry = caches.get(db);
-    if (entry?.resolved === cache) caches.delete(db);
-    throw new Error('Catalog changed during recommendation search');
-  }
+  validateGeneration(cache, rows);
   const watchlist: WatchlistData = { user: { id: userId, name: userId }, anime: {} };
   const saved = rows.filter((row) => row.tag_name != null);
   for (const row of saved) {

@@ -475,7 +475,7 @@ describe('database-first recommendations', () => {
     try {
       expect(reads).toHaveBeenCalledTimes(1);
       expect(statementsRead.filter((s) => s.includes('AS saved_id'))).toHaveLength(2);
-      expect(statementsRead.filter((s) => s.includes('FROM anime_data c'))).toHaveLength(1);
+      expect(statementsRead.filter((s) => s.includes('SELECT s.generation,c.*'))).toHaveLength(1);
     } finally {
       resume();
     }
@@ -493,12 +493,45 @@ describe('database-first recommendations', () => {
     expect(statementsRead).toHaveLength(1);
   });
 
+  it.each([true, false])(
+    'discards a racing candidate read (empty=%s) and immediately recovers',
+    async (empty) => {
+      if (empty) db.exec('UPDATE anime_data SET members=1');
+      const client = getDb();
+      const execute = client.execute;
+      const request = {
+        ...filterRequestSchema.parse({
+          sortBy: 'recommended',
+          filters: DEFAULT_ANIME_ADVANCED_FILTERS,
+          defaultPopularity: true,
+        }),
+        userId: 'other',
+      };
+      const batch = client.batch;
+      if (empty) {
+        vi.spyOn(client, 'batch').mockImplementationOnce(async (statements, mode) => {
+          await Promise.resolve();
+          return batch(statements, mode);
+        });
+      }
+      vi.spyOn(client, 'execute').mockImplementationOnce(async (statement) => {
+        const result = empty ? execute(statement) : null;
+        db.exec('UPDATE anime_data SET members=123456 WHERE mal_id=10');
+        return result ?? execute(statement);
+      });
+      expect((await searchWithSnapshot(request)).cachePath).toBe('memory');
+      const retry = await searchWithSnapshot(request);
+      expect(retry.cachePath).toBe('projected');
+      expect(retry.filteredList.length).toBeGreaterThan(0);
+    }
+  );
+
   it('uses both search indexes for the real default statements', async () => {
     const client = getDb();
     const execute = client.execute;
     const plans: string[] = [];
     vi.spyOn(client, 'execute').mockImplementation(async (statement) => {
-      if (typeof statement !== 'string' && statement.sql.includes('FROM anime_data c')) {
+      if (typeof statement !== 'string' && statement.sql.includes('SELECT s.generation,c.*')) {
         plans.push(
           ...db
             .prepare('EXPLAIN QUERY PLAN ' + statement.sql)
