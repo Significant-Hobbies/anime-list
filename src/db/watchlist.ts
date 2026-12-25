@@ -1,6 +1,7 @@
 import type { AnimeItem } from '../types/anime';
 import type { ExternalWatchlistEntry } from '../watchlistSync';
 import { getDb } from './client';
+import { currentSearchSnapshot, loadCards } from './searchSnapshot';
 import type {
   MangaWatchlistData,
   WatchedAnime,
@@ -295,9 +296,12 @@ function watchlistGenres(value: unknown) {
 
 // Always read personal data from the primary. Only public catalog fields can be reused.
 export async function getEnrichedAnimeWatchlist(userId: string, catalog?: readonly AnimeItem[]) {
+  const snapshot = catalog ? null : currentSearchSnapshot();
   const columns = catalog
     ? ''
-    : `, c.title, c.title_english, c.image, c.score, c.year,
+    : snapshot
+      ? ', c.mal_id AS catalog_id, (SELECT generation FROM anime_search_summary WHERE singleton=1) AS generation'
+      : `, c.title, c.title_english, c.image, c.score, c.year,
              c.type, c.episodes, c.members, c.genres, c.url`;
   const join = catalog
     ? ''
@@ -312,10 +316,16 @@ export async function getEnrichedAnimeWatchlist(userId: string, catalog?: readon
     `,
     args: [userId],
   });
-  const cached = catalog && new Map(catalog.map((anime) => [String(anime.mal_id), anime]));
+  const ids = rows.filter((row) => row.catalog_id != null).map((row) => Number(row.catalog_id));
+  const cards =
+    snapshot && ids.length
+      ? await loadCards(ids, Number(rows[0].generation) === snapshot.generation ? snapshot : null)
+      : null;
+  const publicRows = catalog ?? (cards ? [...cards.values()] : []);
+  const cached = new Map(publicRows.map((anime) => [String(anime.mal_id), anime]));
   return rows.map((row) => {
     const id = row.mal_id as string;
-    const anime = cached?.get(id) ?? row;
+    const anime = cached.get(id) ?? row;
     return {
       mal_id: id,
       watchStatus: (row.watch_status as string).trim(),

@@ -50,6 +50,12 @@ const caches = new WeakMap<
   { expires: number; value: Promise<SearchCache | null>; resolved: SearchCache | null }
 >();
 
+// Watchlist reads must never initiate or wait on a recommendation snapshot.
+export function currentSearchSnapshot() {
+  const entry = caches.get(getDb());
+  return entry && entry.expires > Date.now() ? entry.resolved : null;
+}
+
 export async function getSearchSnapshot() {
   const db = getDb();
   const cached = caches.get(db);
@@ -131,11 +137,11 @@ export async function searchCandidates(
   return items;
 }
 
-export async function loadCards(ids: number[], cache: SearchCache) {
+export async function loadCards(ids: number[], cache: SearchCache | null) {
   const cards = new Map<number, AnimeItem>();
   const missing: number[] = [];
   for (const id of new Set(ids)) {
-    const cached = cache.details.get(id);
+    const cached = cache?.details.get(id);
     if (cached) cards.set(id, cached);
     else missing.push(id);
   }
@@ -145,7 +151,7 @@ export async function loadCards(ids: number[], cache: SearchCache) {
       args: [JSON.stringify(missing)],
     });
     const items = rows.map(mapAnimeRow);
-    cacheDetails(cache, items);
+    if (cache) cacheDetails(cache, items);
     for (const anime of items) cards.set(anime.mal_id, anime);
   }
   return cards;
