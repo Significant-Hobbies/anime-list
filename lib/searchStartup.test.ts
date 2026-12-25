@@ -95,3 +95,42 @@ it('aborts the early fetch when the search is replaced', async () => {
   await expect(result).rejects.toMatchObject({ name: 'AbortError' });
   expect(network).toHaveBeenCalledOnce();
 });
+
+it.each([200, 401])(
+  'rejects a delayed %i after the account changes during the handoff',
+  async (status) => {
+    let finish!: (r: Response) => void;
+    network.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        })
+    );
+    startPersonalizedSearch(initialSearchBody);
+    const result = searchAnime(filters, options, undefined, activity);
+    localStorage.setItem('mal_profile', JSON.stringify({ id: 'two' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'mal_profile' }));
+    finish(new Response('[]', { status }));
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(network.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(localStorage.getItem('mal_profile')).toBe(JSON.stringify({ id: 'two' }));
+  }
+);
+
+it.each([true, false])(
+  'keeps the original deadline even with an already resolved response (timers fired: %s)',
+  async (fired) => {
+    vi.useFakeTimers();
+    startPersonalizedSearch(initialSearchBody);
+    if (fired) await vi.advanceTimersByTimeAsync(12001);
+    else vi.spyOn(performance, 'now').mockReturnValue(13000);
+    try {
+      await expect(searchAnime(filters, options, undefined, activity)).rejects.toMatchObject({
+        name: 'TimeoutError',
+      });
+      expect(network).toHaveBeenCalledOnce();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }
+);

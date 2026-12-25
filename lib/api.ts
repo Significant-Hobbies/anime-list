@@ -52,20 +52,19 @@ async function fetchJson<T>(
     }
   }
 
-  if (controller && timeoutMs) {
-    timeoutId = setTimeout(
-      () => {
-        timedOut = true;
-        controller.abort();
-      },
-      startup ? Math.max(0, timeoutMs - (performance.now() - startup.started)) : timeoutMs
-    );
+  if (controller && timeoutMs && !startup) {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
   }
 
   try {
+    startup?.check();
     const res = await (startup?.response ??
       fetch(url, withCreds(controller ? { ...init, signal: controller.signal } : init)));
 
+    startup?.check();
     if (res.status === 401) {
       if (typeof window !== 'undefined') {
         // Profile cache only — the cookie is the source of truth and the
@@ -86,6 +85,7 @@ async function fetchJson<T>(
         // Non-JSON upstream errors still get a stable status-based message.
       }
 
+      startup?.check();
       const message =
         code === CATALOG_UNAVAILABLE_CODE
           ? CATALOG_UNAVAILABLE_MESSAGE
@@ -94,7 +94,9 @@ async function fetchJson<T>(
     }
     // Await the body inside the try so the timeout and abort handling cover
     // the download, not just the response headers.
-    return (await res.json()) as T;
+    const data = (await res.json()) as T;
+    startup?.check();
+    return data;
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       if (!timedOut) throw error;
@@ -106,6 +108,7 @@ async function fetchJson<T>(
     }
     throw error;
   } finally {
+    startup?.cleanup();
     init?.signal?.removeEventListener('abort', onAbort);
     if (timeoutId) clearTimeout(timeoutId);
   }

@@ -21,6 +21,8 @@ export interface StartingSearch {
   response: Promise<Response>;
   controller: AbortController;
   started: number;
+  check: () => void;
+  cleanup: () => void;
 }
 
 declare global {
@@ -44,7 +46,7 @@ export function startPersonalizedSearch(body: string) {
   const initialUrl = location.href;
   const started = performance.now();
   const controller = new AbortController();
-  const response = fetch('/api/search', {
+  let response = fetch('/api/search', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
@@ -60,7 +62,21 @@ export function startPersonalizedSearch(body: string) {
   const changed = (event: StorageEvent) => {
     if (!event.key || event.key === 'mal_profile') discard();
   };
-  const timer = setTimeout(discard, 12000);
+  // A late consumer must observe the original timeout instead of issuing a second POST.
+  const timeout = () => {
+    const error = new TypeError('Search service timed out. Please try again.');
+    error.name = 'TimeoutError';
+    controller.abort(error);
+    // Release any downloaded body even if the route bundle never runs.
+    response = Promise.reject(error);
+    void response.catch(() => undefined);
+  };
+  const timer = setTimeout(timeout, 12000);
+  function check() {
+    if (profile() !== account) controller.abort();
+    if (performance.now() - started >= 12000) timeout();
+    controller.signal.throwIfAborted();
+  }
   function cleanup() {
     delete window.claimInitialSearch;
     clearTimeout(timer);
@@ -83,7 +99,7 @@ export function startPersonalizedSearch(body: string) {
       discard();
       return;
     }
-    cleanup();
-    return { response, controller, started };
+    delete window.claimInitialSearch;
+    return { response, controller, started, check, cleanup };
   };
 }
