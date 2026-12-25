@@ -1,5 +1,11 @@
 import { lazy } from 'react';
-import { createRouter, createRootRoute, createRoute, notFound } from '@tanstack/react-router';
+import {
+  lazyRouteComponent,
+  createRouter,
+  createRootRoute,
+  createRoute,
+  notFound,
+} from '@tanstack/react-router';
 import RootLayout from './RootLayout';
 import NotFoundPage from './pages/NotFoundPage';
 import HomePage from './pages/HomePage';
@@ -11,8 +17,8 @@ function validateMalId(malId: string) {
   }
 }
 
-const SearchPage = lazy(() => import('./pages/SearchPage'));
-const AppProvidersLayout = lazy(() => import('./AppProvidersLayout'));
+const SearchPage = lazyRouteComponent(() => import('./pages/SearchPage'));
+const AppProvidersLayout = lazyRouteComponent(() => import('./AppProvidersLayout'));
 const DiscoverPage = lazy(() => import('./pages/DiscoverPage'));
 const AnimeDetailPage = lazy(() => import('./pages/AnimeDetailPage'));
 const MangaDetailPage = lazy(() => import('./pages/MangaDetailPage'));

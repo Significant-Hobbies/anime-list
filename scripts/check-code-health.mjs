@@ -20,8 +20,8 @@ const baselines = {
     maxParams: 8,
   },
   duplication: {
-    clones: 36,
-    duplicatedLines: 522,
+    clones: 35,
+    duplicatedLines: 499,
   },
   unused: {
     files: 0,

@@ -3,6 +3,51 @@ import react from '@vitejs/plugin-react-swc';
 import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 
+/** Fetch both lazy route levels alongside the entry script on direct search visits. */
+function preloadSearch(): Plugin {
+  return {
+    name: 'preload-search',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, { bundle }) {
+        if (!bundle) return html;
+        const files = new Set<string>();
+        function visit(file: string) {
+          const chunk = bundle?.[file];
+          if (!chunk || chunk.type !== 'chunk' || files.has(file)) return;
+          files.add(file);
+          chunk.imports.forEach(visit);
+        }
+        for (const chunk of Object.values(bundle)) {
+          if (
+            chunk.type === 'chunk' &&
+            /\/(AppProvidersLayout|pages\/SearchPage)\.tsx$/.test(chunk.facadeModuleId ?? '')
+          ) {
+            visit(chunk.fileName);
+          }
+        }
+        const urls = [...files]
+          .map((file) => '/' + file)
+          .filter((url) => !html.includes('"' + url + '"'));
+        return [
+          {
+            tag: 'script',
+            injectTo: 'head',
+            children: `if(location.pathname==='/search'||location.pathname==='/search/'){
+            for(const href of ${JSON.stringify(urls)}){
+              const link=document.createElement('link');
+              link.rel='modulepreload';link.crossOrigin='';link.href=href;
+              document.head.append(link);
+            }
+          }`,
+          },
+        ];
+      },
+    },
+  };
+}
+
 /** Let the inline home hero paint before the extracted application CSS arrives. */
 function deferAppCss(): Plugin {
   return {
@@ -37,7 +82,7 @@ export default defineConfig(() => ({
       },
     },
   },
-  plugins: [react(), tailwindcss(), deferAppCss()],
+  plugins: [react(), tailwindcss(), deferAppCss(), preloadSearch()],
   css: {
     transformer: 'lightningcss',
     lightningcss: {
