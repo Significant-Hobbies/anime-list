@@ -98,11 +98,11 @@ async function fetchJson<T>(
     startup?.check();
     return data;
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      if (!timedOut) throw error;
+    if (timedOut) {
       if (url.startsWith(`${BASE}/watch`))
         throw new DOMException('Watchlist request timed out.', 'TimeoutError');
-      const timeoutError = new TypeError('Search service timed out. Please try again.');
+      // Resource clients retry TypeError. The search has already used its full budget.
+      const timeoutError = new Error('Search service timed out. Please try again.');
       timeoutError.name = 'TimeoutError';
       throw timeoutError;
     }

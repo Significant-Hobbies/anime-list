@@ -64,7 +64,7 @@ export function startPersonalizedSearch(body: string) {
   };
   // A late consumer must observe the original timeout instead of issuing a second POST.
   const timeout = () => {
-    const error = new TypeError('Search service timed out. Please try again.');
+    const error = new Error('Search service timed out. Please try again.');
     error.name = 'TimeoutError';
     controller.abort(error);
     // Release any downloaded body even if the route bundle never runs.

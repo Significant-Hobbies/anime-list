@@ -1,3 +1,4 @@
+import { createResourceClient } from '@saas-maker/ui/lib/use-resource';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initialSearchBody, startPersonalizedSearch } from './searchStartup';
 import { searchAnime } from './api';
@@ -132,5 +133,30 @@ it.each([true, false])(
     } finally {
       vi.restoreAllMocks();
     }
+  }
+);
+
+it.each(['early', 'ordinary'])(
+  'does not automatically repeat a timed-out %s POST, but allows manual retry',
+  async (mode) => {
+    vi.useFakeTimers();
+    network.mockImplementationOnce(
+      (_, init) =>
+        new Promise((_, reject) =>
+          init.signal.addEventListener('abort', () => reject(init.signal.reason))
+        )
+    );
+    const client = createResourceClient();
+    if (mode === 'early') startPersonalizedSearch(initialSearchBody);
+    const run = () =>
+      client.run('search', (signal) => searchAnime(filters, options, signal, activity));
+    const request = run();
+    await vi.advanceTimersByTimeAsync(15000);
+    await request;
+    expect(network).toHaveBeenCalledOnce();
+    expect(client.entry('search').snapshot.error?.name).toBe('TimeoutError');
+    await run();
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(client.entry('search').snapshot.data).toEqual({ totalFiltered: 0, filteredList: [] });
   }
 );
