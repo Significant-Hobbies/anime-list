@@ -4,13 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({
   activeSearch: vi.fn(),
+  trackCoreAction: vi.fn(),
   trackDiscoveryEvent: vi.fn(),
   user: { id: 'measurement-test' },
 }));
 
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: fixture.user }) }));
 vi.mock('@/lib/analytics', () => ({
-  trackCoreAction: vi.fn(),
+  trackCoreAction: fixture.trackCoreAction,
   trackDiscoveryEvent: fixture.trackDiscoveryEvent,
 }));
 vi.mock('@/lib/use-resource-query', () => ({
@@ -70,6 +71,31 @@ it('commits one complete title after the typing delay and resets pagination', as
         opts: expect.objectContaining({ offset: 0, sortBy: 'recommended' }),
       })
     );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('commits a pending title immediately and only once on Enter outside composition', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<FilterBuilder />, { wrapper: withNuqsTestingAdapter({ searchParams: '?page=2' }) });
+    const input = screen.getByPlaceholderText('Search anime titles…');
+    fixture.trackCoreAction.mockClear();
+    fireEvent.change(input, { target: { value: 'Vanitas' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(fixture.trackCoreAction).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(fixture.activeSearch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filters: expect.arrayContaining([{ field: 'title', action: 'CONTAINS', value: 'Vanitas' }]),
+        opts: expect.objectContaining({ offset: 0 }),
+      })
+    );
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await act(() => vi.advanceTimersByTimeAsync(350));
+    expect(fixture.trackCoreAction).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();
   }

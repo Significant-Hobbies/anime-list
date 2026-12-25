@@ -485,17 +485,24 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     setInputValue(searchText);
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = null;
     };
   }, [searchText]);
+
+  const commitTitle = (value: string) => {
+    if (!debounceRef.current) return;
+    clearTimeout(debounceRef.current);
+    debounceRef.current = null;
+    setSearchText(value);
+    setCurrentPage(1);
+    if (value.trim()) trackCoreAction('anime_search');
+  };
 
   const handleInputChange = (value: string) => {
     setInputValue(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      setSearchText(value);
-      setCurrentPage(1);
-      if (value.trim()) trackCoreAction('anime_search');
-    }, 300);
+    debounceRef.current = null;
+    debounceRef.current = setTimeout(() => commitTitle(value), 300);
   };
 
   const [showAdvanced, setShowAdvanced] = useState(
@@ -662,6 +669,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
   const clearAll = () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = null;
     setInputValue('');
     setSelectedGenres([]);
     setSearchText('');
@@ -708,6 +716,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
           <DiscoverSearchInput
             value={inputValue}
             onChange={handleInputChange}
+            onEnter={commitTitle}
             placeholder="Search anime titles…"
           />
           <DiscoverSelect
@@ -800,6 +809,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
                 label={`Search: ${searchText.trim()}`}
                 onRemove={() => {
                   if (debounceRef.current) clearTimeout(debounceRef.current);
+                  debounceRef.current = null;
                   setInputValue('');
                   setSearchText('');
                   resetPage();
