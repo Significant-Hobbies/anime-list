@@ -595,3 +595,29 @@ for (const selection of ['', '&wt=Done']) {
     ]);
   });
 }
+
+test('signed-in default search starts before the app bundle and is adopted exactly once', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('mal_profile', JSON.stringify({ id: 'reader', name: 'Reader' }))
+  );
+  const searches = await serveSearch(page, ['Done', 'Delaying', 'Dropped']);
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/assets/index-*.js', async (route) => {
+    await ready;
+    await route.continue();
+  });
+  try {
+    await page.goto('/search', { waitUntil: 'commit' });
+    await expect.poll(() => searches.length).toBe(1);
+    await expect(page.getByPlaceholder('Search anime titles…')).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('heading', { name: 'Result 1 (recommended)' })).toBeVisible();
+  expect(searches).toHaveLength(1);
+});

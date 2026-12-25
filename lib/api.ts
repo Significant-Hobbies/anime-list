@@ -15,6 +15,7 @@ import type {
   EnrichedMangaWatchlistResponse,
   MangaDetailResponse,
 } from './types';
+import type { StartingSearch } from './searchStartup';
 import { getApiUrl } from './apiConfig';
 import { ApiError, CATALOG_UNAVAILABLE_CODE, CATALOG_UNAVAILABLE_MESSAGE } from './apiErrors';
 
@@ -32,8 +33,13 @@ function withCreds(init: RequestInit = {}): RequestInit {
   return { ...init, credentials: 'include' };
 }
 
-async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
-  const controller = timeoutMs ? new AbortController() : null;
+async function fetchJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs?: number,
+  startup?: StartingSearch
+): Promise<T> {
+  const controller = startup?.controller ?? (timeoutMs ? new AbortController() : null);
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
 
@@ -47,17 +53,18 @@ async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs?: number)
   }
 
   if (controller && timeoutMs) {
-    timeoutId = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
+    timeoutId = setTimeout(
+      () => {
+        timedOut = true;
+        controller.abort();
+      },
+      startup ? Math.max(0, timeoutMs - (performance.now() - startup.started)) : timeoutMs
+    );
   }
 
   try {
-    const res = await fetch(
-      url,
-      withCreds(controller ? { ...init, signal: controller.signal } : init)
-    );
+    const res = await (startup?.response ??
+      fetch(url, withCreds(controller ? { ...init, signal: controller.signal } : init)));
 
     if (res.status === 401) {
       if (typeof window !== 'undefined') {
@@ -130,27 +137,35 @@ export function searchAnime(
     includeWatched?: string[];
     warmWatchTags?: string[];
   } = {},
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  activity?: { accountId?: string; setStart: (time: number) => void }
 ): Promise<SearchResponse> {
+  const body = JSON.stringify({
+    filters,
+    pagesize: opts.pagesize ?? DEFAULT_PAGE_SIZE,
+    offset: opts.offset ?? 0,
+    sortBy: opts.sortBy,
+    airing: opts.airing ?? 'any',
+    defaultPopularity: opts.defaultPopularity,
+    hideWatched: opts.hideWatched ?? [],
+    includeWatched: opts.includeWatched ?? [],
+    warmWatchTags: opts.warmWatchTags,
+  });
+  const startup =
+    typeof window !== 'undefined' && API_URL === ''
+      ? window.claimInitialSearch?.(activity?.accountId, body)
+      : undefined;
+  if (startup) activity?.setStart(Math.round(performance.timeOrigin + startup.started));
   return fetchJson<SearchResponse | []>(
     `${BASE}/search`,
     {
       method: 'POST',
       headers: jsonHeaders,
       signal,
-      body: JSON.stringify({
-        filters,
-        pagesize: opts.pagesize ?? DEFAULT_PAGE_SIZE,
-        offset: opts.offset ?? 0,
-        sortBy: opts.sortBy,
-        airing: opts.airing ?? 'any',
-        defaultPopularity: opts.defaultPopularity,
-        hideWatched: opts.hideWatched ?? [],
-        includeWatched: opts.includeWatched ?? [],
-        warmWatchTags: opts.warmWatchTags,
-      }),
+      body,
     },
-    SEARCH_REQUEST_TIMEOUT_MS
+    SEARCH_REQUEST_TIMEOUT_MS,
+    startup
   ).then(normalizeSearchResponse);
 }
 

@@ -13,13 +13,21 @@ export function useRequestActivity() {
   const sequence = useRef(0);
   const [entries, setEntries] = useState<RequestEntry[]>([]);
 
-  async function track<T>(call: string, request: () => Promise<T>): Promise<T> {
+  async function track<T>(
+    call: string,
+    request: (setStart: (time: number) => void) => Promise<T>
+  ): Promise<T> {
     const id = ++sequence.current;
-    const started = Date.now();
+    let started = Date.now();
     setEntries((previous) => [{ id, call, started, status: 'Pending' }, ...previous].slice(0, 30));
     let status = 'Completed';
     try {
-      return await request();
+      return await request((time) => {
+        started = time;
+        setEntries((previous) =>
+          previous.map((entry) => (entry.id === id ? { ...entry, started: time } : entry))
+        );
+      });
     } catch (error) {
       status =
         error instanceof ApiError
