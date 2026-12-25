@@ -82,7 +82,13 @@ import { bindD1Database } from './db/client';
 import { getAnimeDetailSupplementalData } from './controllers/animeDetailService';
 import { getAnimeDetailCacheRecords } from './db/animeDetailCache';
 import { enrichAnimeRelations } from './controllers/animeDetailRelations';
-import { executeSearch } from './controllers/searchController';
+import {
+  executeSearch,
+  executeProjectedSearch,
+  type SearchParams,
+} from './controllers/searchController';
+import { getSearchSnapshot } from './db/searchSnapshot';
+import { refreshSearchSummary } from './db/searchSummary';
 import { buildScheduleTimelineResponse, addScheduleItems } from './services/scheduleService';
 import { buildTasteRecommendations } from './recommendations';
 import { registerMangaRoutes } from './worker/mangaRoutes';
@@ -474,6 +480,19 @@ app.get('/api/changelog', async (c) => {
 app.get('/api/catalog/counts', async (c) => c.json(await getCatalogCounts()));
 
 // Search
+async function searchWithSnapshot(params: SearchParams) {
+  if (params.sortBy === 'recommended' && params.userId) {
+    try {
+      const snapshot = await getSearchSnapshot();
+      if (snapshot)
+        return await executeProjectedSearch({ ...params, userId: params.userId }, snapshot);
+    } catch {
+      console.warn('[search] Projection unavailable, using catalog fallback');
+    }
+  }
+  return executeSearch(params);
+}
+
 app.post('/api/search', optionalAuth, async (c) => {
   const body = await c.req.json();
   const parsed = filterRequestSchema.safeParse(body);
@@ -492,7 +511,7 @@ app.post('/api/search', optionalAuth, async (c) => {
     c.header('Cache-Control', 'private, no-store');
     if (!user) return c.json({ error: 'Sign in to sort by recommendations.' }, 401);
   }
-  const result = await executeSearch({
+  const result = await searchWithSnapshot({
     ...parsed.data,
     userId: user?.userId,
   });
@@ -1312,8 +1331,11 @@ export default {
   async scheduled(_event: ScheduledEvent, env: Env, _ctx: ExecutionContext) {
     bindD1Database(env.DB);
     console.log('Cron: refreshing anime and manga caches from D1');
-    await Promise.all([animeStore.setAnimeList(), mangaStore.setMangaList()]);
     if (isWriteFrozenRequest('POST', env.WRITE_FREEZE)) return;
+    await Promise.all([
+      refreshSearchSummary().then((catalog) => animeStore.setAnimeList(catalog)),
+      mangaStore.setMangaList(),
+    ]);
     await refreshFranchiseIndex();
     console.log('Cron: caches and franchise index refreshed');
   },

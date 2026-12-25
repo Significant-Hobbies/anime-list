@@ -1,3 +1,4 @@
+import { loadCards, type SearchCache, searchCandidates, searchHistory } from '../db/searchSnapshot';
 import { trace } from '../telemetry';
 import {
   DEFAULT_ANIME_AIRING_WEEKS,
@@ -163,7 +164,8 @@ async function recommendedSearch(
   candidates: AnimeItem[],
   watchlist: WatchlistData | null,
   exactTitles: ReadonlySet<string>,
-  params: SearchParams
+  params: SearchParams,
+  snapshot?: SearchCache
 ): Promise<SearchResult> {
   const { hideWatched, includeWatched, pagesize, offset } = params;
   const variants = watchStatusVariants(params);
@@ -171,47 +173,65 @@ async function recommendedSearch(
   if (!primary.length && !variants.length) {
     return { totalFiltered: 0, filteredList: [], cachePath: 'memory' };
   }
-  const index = await getAnimeFranchiseIndex(catalog);
-  const { rank, explainMatch } = prepareAnimeSearchRanker(
+  const index = snapshot
+    ? { ...snapshot.index, catalog: new Map(snapshot.index.catalog) }
+    : await getAnimeFranchiseIndex(catalog);
+  if (snapshot) for (const item of candidates) index.catalog.set(item.mal_id, item);
+  const { initial, rerank, textLimit, explainMatch } = prepareAnimeSearchRanker(
     catalog,
     watchlist,
     exactTitles,
-    animeFranchiseSignals(index, watchlist)
+    animeFranchiseSignals(index, watchlist),
+    snapshot?.summary
   );
 
-  function page(filtered: AnimeItem[]) {
+  const sets = [
+    primary,
+    ...(await Promise.all(
+      variants.map((hidden) => filterStatus(candidates, watchlist, hidden, []))
+    )),
+  ];
+  const batches = sets.map(initial);
+  if (snapshot) {
+    const top = batches.flatMap((batch) => batch.slice(0, textLimit));
+    const cards = await loadCards(
+      top.map((item) => item.anime.mal_id),
+      snapshot
+    );
+    for (const item of top) item.anime = cards.get(item.anime.mal_id) ?? item.anime;
+  }
+  const pages = batches.map((batch) => {
     const { groups, present } = seriesRecommendations(
-      rank(filtered),
+      rerank(batch),
       index,
       watchlist,
       exactTitles.size === 0 && includeWatched.length === 0
     );
-    return {
-      totalFiltered: groups.length,
-      filteredList: takePage(groups, pagesize, offset)
-        .map(present)
-        .map(({ anime, score, series }) =>
-          toSearchAnime({
-            ...anime,
-            points: Math.exp(score),
-            recommendationMatches: explainMatch(anime),
-            series,
-          })
-        ),
-    };
-  }
-
+    return { totalFiltered: groups.length, items: takePage(groups, pagesize, offset).map(present) };
+  });
+  const display = snapshot
+    ? await loadCards(
+        pages.flatMap((page) => page.items.map((item) => item.anime.mal_id)),
+        snapshot
+      )
+    : undefined;
+  const results = pages.map(({ totalFiltered, items }) => ({
+    totalFiltered,
+    filteredList: items.map(({ anime, score, series }) =>
+      toSearchAnime({
+        ...(display?.get(anime.mal_id) ?? anime),
+        points: Math.exp(score),
+        recommendationMatches: explainMatch(anime),
+        series,
+      })
+    ),
+  }));
   return {
-    ...page(primary),
+    ...results[0],
     watchStatusPages: variants.length
-      ? await Promise.all(
-          variants.map(async (hideWatched) => ({
-            hideWatched,
-            ...page(await filterStatus(candidates, watchlist, hideWatched, [])),
-          }))
-        )
+      ? variants.map((hideWatched, i) => ({ hideWatched, ...results[i + 1] }))
       : undefined,
-    cachePath: 'memory',
+    cachePath: snapshot ? 'projected' : 'memory',
   };
 }
 
@@ -260,4 +280,28 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
     filteredList: takePage(sorted, pagesize, offset).map(toSearchAnime),
     cachePath: 'memory',
   };
+}
+
+export async function executeProjectedSearch(
+  params: SearchParams & { userId: string },
+  snapshot: SearchCache
+) {
+  const { filters, exactTitles } = prepareTitleSearch(params.filters);
+  const now = Date.now();
+  const window = params.defaultPopularity
+    ? { earliest: now - DEFAULT_ANIME_AIRING_WEEKS * 7 * 86_400_000, latest: now }
+    : undefined;
+  const [rows, { history, watchlist }] = await Promise.all([
+    searchCandidates(filters, Boolean(window), snapshot),
+    searchHistory(params.userId, snapshot),
+  ]);
+  const candidates = filterAiring(filterAnimeList(rows, filters), params.airing, window);
+  return recommendedSearch(
+    [...candidates, ...history],
+    candidates,
+    watchlist,
+    exactTitles,
+    params,
+    snapshot
+  );
 }

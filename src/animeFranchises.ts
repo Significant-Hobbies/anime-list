@@ -11,11 +11,11 @@ const watchStatusSignals = new Map([
 ]);
 
 type AnimeLinks = Map<number, Set<number>>;
-type FranchiseIndex = {
+export type FranchiseIndex = {
   links: AnimeLinks;
   previous: AnimeLinks;
   series: Map<number, number>;
-  catalog: Map<number, AnimeItem>;
+  catalog: Map<number, Pick<AnimeItem, 'title' | 'title_english'>>;
 };
 
 const indexes = new WeakMap<readonly AnimeItem[], Promise<FranchiseIndex>>();
@@ -44,27 +44,35 @@ function seriesByTitle(sequence: AnimeLinks) {
 }
 
 async function loadFranchises(catalog: readonly AnimeItem[]): Promise<FranchiseIndex> {
+  let edges: FranchiseEdge[] = [];
+  try {
+    edges = await getAnimeFranchiseEdges();
+  } catch (err) {
+    logger.warn({ err }, 'Anime franchise links unavailable for the current catalog snapshot');
+  }
+  return buildFranchiseIndex(edges, new Map(catalog.map((anime) => [anime.mal_id, anime])));
+}
+
+type FranchiseEdge = Awaited<ReturnType<typeof getAnimeFranchiseEdges>>[number];
+
+export function buildFranchiseIndex(edges: FranchiseEdge[], catalog: FranchiseIndex['catalog']) {
   const links: AnimeLinks = new Map();
   const previous: AnimeLinks = new Map();
   const sequence: AnimeLinks = new Map();
-  try {
-    for (const { sourceId, targetId, relation } of await getAnimeFranchiseEdges()) {
-      addLink(links, sourceId, targetId);
-      addLink(links, targetId, sourceId);
-      if (relation !== 'sequel' && relation !== 'prequel') continue;
-      const [earlier, later] = relation === 'sequel' ? [sourceId, targetId] : [targetId, sourceId];
-      addLink(previous, later, earlier);
-      addLink(sequence, earlier, later);
-      addLink(sequence, later, earlier);
-    }
-  } catch (err) {
-    logger.warn({ err }, 'Anime franchise links unavailable for the current catalog snapshot');
+  for (const { sourceId, targetId, relation } of edges) {
+    addLink(links, sourceId, targetId);
+    addLink(links, targetId, sourceId);
+    if (relation !== 'sequel' && relation !== 'prequel') continue;
+    const [earlier, later] = relation === 'sequel' ? [sourceId, targetId] : [targetId, sourceId];
+    addLink(previous, later, earlier);
+    addLink(sequence, earlier, later);
+    addLink(sequence, later, earlier);
   }
   return {
     links,
     previous,
     series: seriesByTitle(sequence),
-    catalog: new Map(catalog.map((anime) => [anime.mal_id, anime])),
+    catalog,
   };
 }
 

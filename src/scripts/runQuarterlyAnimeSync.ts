@@ -2,6 +2,7 @@
 import axios from 'axios';
 import dotenv from 'dotenv';
 import { API_CONFIG } from '../config';
+import { refreshSearchSummary } from '../db/searchSummary';
 import { getAllAnime, upsertAnimeBatchNoSummary } from '../db/animeData';
 import { configureOperatorDatabaseFromArgs } from '../db/operatorClient';
 import {
@@ -363,6 +364,7 @@ async function main() {
 
   if (!isDryRun && changedAnime.length > 0) {
     await upsertAnimeBatchNoSummary(changedAnime);
+    await refreshSearchSummary();
     console.log(`\nPersisted ${changedAnime.length} changed anime records.`);
   } else if (isDryRun) {
     console.log(`\nDry run complete. No database changes were written.`);

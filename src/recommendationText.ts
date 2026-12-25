@@ -28,12 +28,13 @@ function words(text: string, limit: number, stopWords: Set<string>): Words {
   return counts;
 }
 
-function titleWords(anime: AnimeItem) {
+type Sample = Pick<AnimeItem, 'title' | 'title_english' | 'synopsis'>;
+function titleWords(anime: Sample) {
   const title = anime.title_english ? `${anime.title} ${anime.title_english}` : anime.title;
   return words(title, 40, titleStops);
 }
 
-function synopsisWords(anime: AnimeItem) {
+function synopsisWords(anime: Sample) {
   const text = (anime.synopsis ?? '').split(/\[Written by|\(Source:/u, 1)[0];
   return words(text.slice(0, 3_000), 120, synopsisStops);
 }
@@ -53,10 +54,10 @@ function vector(counts: Words, frequencies: Words, sampleSize: number): Words {
 }
 
 const tokenize = { title: titleWords, synopsis: synopsisWords };
-const SAMPLE_SIZE = 128;
+export const SAMPLE_SIZE = 128;
 const HISTORY_SAMPLE_SIZE = 700;
 
-export function createRecommendationText(catalog: readonly AnimeItem[]) {
+export function createRecommendationText(catalog: readonly Sample[]) {
   const sampleSize = Math.min(catalog.length, SAMPLE_SIZE);
   const frequencies = { title: new Map<string, number>(), synopsis: new Map<string, number>() };
   for (let i = 0; i < sampleSize; i++) {

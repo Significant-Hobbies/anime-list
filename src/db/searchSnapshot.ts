@@ -1,0 +1,191 @@
+import {
+  DEFAULT_ANIME_ADVANCED_FILTERS,
+  DEFAULT_ANIME_MIN_MEMBERS,
+} from '../../lib/animeSearchDefaults';
+import { buildFranchiseIndex } from '../animeFranchises';
+import type { RecommendationSummary } from '../searchRecommendations';
+import { AnimeField, FilterAction } from '../config';
+import { isNumericField, type AnimeItem, type Filter } from '../types/anime';
+import type { WatchlistData } from '../types/watchlist';
+import { buildAnimeSearchWhere, mapAnimeRow } from './animeData';
+import { getDb } from './client';
+
+// One bounded public snapshot per D1 client. No user ID, watch status or note is cached.
+export async function openSearchSnapshot() {
+  const db = getDb();
+  const [summary, links] = await db.batch(
+    [
+      'SELECT generation,payload FROM anime_search_summary WHERE singleton=1 AND model=1',
+      `SELECT json_group_array(json_array(e.source_id,e.target_id,e.relation,c.mal_id,
+              COALESCE(NULLIF(c.title_english,''),c.title))) AS edges
+       FROM assistant_franchise_member_edges e
+       LEFT JOIN anime_data c ON c.mal_id=CASE e.relation
+         WHEN 'sequel' THEN e.source_id WHEN 'prequel' THEN e.target_id END
+       GROUP BY e.source_id / 128`,
+    ],
+    'write'
+  );
+  const data = summary.rows[0]?.payload;
+  if (typeof data !== 'string') return null;
+  const names = new Map<number, { title: string }>();
+  type Link = [number, number, string, number | null, string | null];
+  const edges = links.rows.flatMap((row) =>
+    (JSON.parse(String(row.edges)) as Link[]).map(([sourceId, targetId, relation, id, title]) => {
+      if (id !== null && title !== null) names.set(id, { title });
+      return { sourceId, targetId, relation };
+    })
+  );
+  return {
+    generation: Number(summary.rows[0].generation),
+    index: buildFranchiseIndex(edges, names),
+    summary: JSON.parse(data) as RecommendationSummary,
+    details: new Map<number, AnimeItem>(),
+    defaults: undefined as AnimeItem[] | undefined,
+  };
+}
+
+export type SearchCache = NonNullable<Awaited<ReturnType<typeof openSearchSnapshot>>>;
+const caches = new WeakMap<
+  ReturnType<typeof getDb>,
+  { expires: number; value: Promise<SearchCache | null> }
+>();
+
+export async function getSearchSnapshot() {
+  const db = getDb();
+  const cached = caches.get(db);
+  if (cached && cached.expires > Date.now()) return cached.value;
+  const entry = { value: openSearchSnapshot(), expires: Date.now() + 3_600_000 };
+  caches.set(db, entry);
+  try {
+    const snapshot = await entry.value;
+    if (!snapshot) entry.expires = Date.now() + 60_000;
+    return snapshot;
+  } catch (error) {
+    caches.delete(db);
+    throw error;
+  }
+}
+
+function cacheDetails(cache: SearchCache, items: AnimeItem[]) {
+  for (const anime of items) {
+    if (cache.details.size >= 2500) break;
+    cache.details.set(anime.mal_id, anime);
+  }
+}
+
+function titlePrefilter(filters: Filter[], clauses: string[], args: (string | number)[]) {
+  const title = filters.find(
+    (f) => f.field === AnimeField.Title && f.action === FilterAction.Contains
+  );
+  if (!title || typeof title.value !== 'string' || !/^[ -~]+$/.test(title.value)) return;
+  // SQLite lower() only folds ASCII. Retain non-ASCII case mappings to i and k
+  // and always check candidate names/aliases again with the JS matcher.
+  const match = (column: string) => `instr(lower(replace(replace(${column},'K','k'),'İ','i')),?)>0`;
+  clauses.push(
+    `(${match('c.title')} OR ${match('c.title_english')} OR EXISTS(SELECT 1 FROM json_each(m.aliases) n WHERE ${match('n.value')}))`
+  );
+  args.push(...Array(3).fill(title.value.toLowerCase()));
+  return true;
+}
+
+export async function searchCandidates(
+  filters: Filter[],
+  defaultPopularity: boolean,
+  cache: SearchCache
+) {
+  const defaults =
+    defaultPopularity && JSON.stringify(filters) === JSON.stringify(DEFAULT_ANIME_ADVANCED_FILTERS);
+  if (defaults && cache.defaults) return cache.defaults;
+  const numeric = filters
+    .filter((f) => isNumericField(f.field) && !f.score_multiplier)
+    .slice(0, 80);
+  const where = buildAnimeSearchWhere(numeric, 'any');
+  const clauses = where?.whereClause ? [where.whereClause.slice(6)] : [];
+  if (defaultPopularity) clauses.push("(members >= ? OR lower(status) = 'currently airing')");
+  const args = [...(where?.args ?? []), ...(defaultPopularity ? [DEFAULT_ANIME_MIN_MEMBERS] : [])];
+  const narrowedTitle = titlePrefilter(filters, clauses, args);
+  const aliases = filters.some((f) => f.field === AnimeField.Title);
+  const synopsis = filters.some((f) => f.field === AnimeField.Synopsis);
+  const fields =
+    defaults || narrowedTitle
+      ? 'c.*'
+      : `c.mal_id,c.title,c.title_english,c.score,c.scored_by,c.aired_from,c.year,c.status,c.members,c.genres,c.themes,
+ c.demographics,c.type,c.season,c.popularity,c.rank,c.episodes,c.favorites${synopsis ? ',c.synopsis' : ''}`;
+  const { rows } = await getDb().execute({
+    sql: `SELECT ${fields}${aliases ? ',m.aliases' : ''} FROM anime_data c
+ ${aliases ? "LEFT JOIN catalog_title_metadata m ON m.media='anime' AND m.mal_id=c.mal_id" : ''}
+ ${clauses.length ? 'WHERE ' + clauses.join(' AND ') : ''} ORDER BY c.mal_id`,
+    args,
+  });
+  const items = rows.map(mapAnimeRow);
+  if (narrowedTitle) cacheDetails(cache, items);
+  if (defaults) {
+    cache.defaults = items;
+    cacheDetails(cache, items);
+  }
+  return items;
+}
+
+export async function loadCards(ids: number[], cache: SearchCache) {
+  const cards = new Map<number, AnimeItem>();
+  const missing: number[] = [];
+  for (const id of new Set(ids)) {
+    const cached = cache.details.get(id);
+    if (cached) cards.set(id, cached);
+    else missing.push(id);
+  }
+  if (missing.length) {
+    const { rows } = await getDb().execute({
+      sql: 'SELECT * FROM anime_data WHERE mal_id IN (SELECT value FROM json_each(?))',
+      args: [JSON.stringify(missing)],
+    });
+    const items = rows.map(mapAnimeRow);
+    cacheDetails(cache, items);
+    for (const anime of items) cards.set(anime.mal_id, anime);
+  }
+  return cards;
+}
+
+export async function searchHistory(userId: string, cache: SearchCache) {
+  const warm = cache.details.size > 0;
+  const db = getDb();
+  // Preserve all saved IDs, including titles absent from the catalog. Only
+  // the public c.* projection is passed through mapAnimeRow into the cache.
+  const { rows } = await db.execute({
+    sql: `SELECT s.generation,aw.mal_id AS saved_id,aw.title AS saved_title,ut.name AS tag_name,
+                ${warm ? 'c.mal_id' : 'c.*'}
+         FROM anime_search_summary s
+         LEFT JOIN anime_watchlist aw ON aw.user_id=?
+         LEFT JOIN user_tags ut ON ut.id=aw.tag_id AND ut.user_id=aw.user_id
+         LEFT JOIN anime_data c ON c.mal_id=aw.mal_id
+         WHERE s.singleton=1`,
+    args: [userId],
+  });
+  if (Number(rows[0]?.generation) !== cache.generation) {
+    caches.delete(db);
+    throw new Error('Catalog changed during recommendation search');
+  }
+  const watchlist: WatchlistData = { user: { id: userId, name: userId }, anime: {} };
+  const saved = rows.filter((row) => row.tag_name != null);
+  for (const row of saved) {
+    const id = String(row.saved_id);
+    watchlist.anime[id] = {
+      id,
+      status: String(row.tag_name).trim(),
+      title: row.saved_title as string,
+    };
+  }
+  const known = saved.filter((row) => row.mal_id != null);
+  const history = warm
+    ? [
+        ...(
+          await loadCards(
+            known.map((row) => Number(row.mal_id)),
+            cache
+          )
+        ).values(),
+      ]
+    : known.map(mapAnimeRow);
+  if (!warm) cacheDetails(cache, history);
+  return { watchlist, history };
+}
