@@ -76,7 +76,7 @@ production API and Google client allowlists.
 ### External
 
 - **Google OAuth + JWT:** `jose`; httpOnly `mal_auth_token` cookie (7d).
-- **Cloudflare D1:** catalog tables + per-user watchlists, schedule, and access tokens; database `anime-list`, Worker binding `DB`. Read-only search batches use the Sessions API and are replica-ready; global replication is currently disabled at the database setting. Retired alert and collection tables remain preserved without runtime routes.
+- **Cloudflare D1:** catalog tables + per-user watchlists, schedule, and access tokens; database `anime-list`, Worker binding `DB`. Only public search data is eligible for replica reads through the Sessions API. Personal data stays on the primary read path. Retired alert and collection tables remain preserved without runtime routes.
 - **Relational persistence:** Cloudflare D1 is authoritative; the retired Turso database was deleted on 2026-08-02.
 - **Tenrai API:** daily GH Action sync + quarterly full refresh.
 - **MAL CDN:** poster images (recurring operational risk).

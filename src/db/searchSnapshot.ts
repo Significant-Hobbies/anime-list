@@ -8,7 +8,7 @@ import { AnimeField, FilterAction } from '../config';
 import { isNumericField, type AnimeItem, type Filter } from '../types/anime';
 import type { WatchlistData } from '../types/watchlist';
 import { buildAnimeSearchWhere, mapAnimeRow } from './animeData';
-import { getDb, type DatabaseResult } from './client';
+import { getDb, type DatabaseResult, type PublicRead } from './client';
 
 export type SearchTimings = string[];
 function record(
@@ -28,7 +28,7 @@ function record(
 }
 
 // One bounded public snapshot per D1 client. No user ID, watch status or note is cached.
-export async function openSearchSnapshot(timings?: SearchTimings) {
+export async function openSearchSnapshot(timings?: SearchTimings, route?: PublicRead) {
   const start = performance.now();
   const db = getDb();
   const [summary, links] = await db.batch(
@@ -45,7 +45,7 @@ export async function openSearchSnapshot(timings?: SearchTimings) {
          WHEN 'sequel' THEN e.source_id WHEN 'prequel' THEN e.target_id END
        GROUP BY e.source_id / 128`,
     ],
-    'public'
+    route
   );
   record(timings, 'franchises', start, summary, links);
   const data = summary.rows[0]?.payload;
@@ -85,13 +85,13 @@ export function currentSearchSnapshot() {
   return entry && entry.expires > Date.now() ? entry.resolved : null;
 }
 
-export async function getSearchSnapshot(timings?: SearchTimings) {
+export async function getSearchSnapshot(timings?: SearchTimings, route?: PublicRead) {
   const db = getDb();
   const cached = caches.get(db);
   if (cached && cached.expires > Date.now()) return cached.value;
   const entry = {
     resolved: null as SearchCache | null,
-    value: openSearchSnapshot(timings),
+    value: openSearchSnapshot(timings, route),
     expires: Date.now() + 3_600_000,
   };
   caches.set(db, entry);
@@ -172,7 +172,7 @@ const cardColumns = `c.mal_id,c.title,c.title_english,c.url,c.type,c.episodes,
   c.score,c.scored_by,c.year,c.aired_from,c.status,c.members,c.favorites,
   c.image,c.genres,c.themes,c.synopsis`;
 
-async function readDefaults(timings?: SearchTimings) {
+async function readDefaults(timings?: SearchTimings, route?: PublicRead) {
   const start = performance.now();
   const where = buildAnimeSearchWhere(DEFAULT_ANIME_ADVANCED_FILTERS as Filter[], 'any')!;
   // ORDER BY mal_id forces a full table scan. Use the year index and sort the
@@ -185,7 +185,7 @@ async function readDefaults(timings?: SearchTimings) {
          WHERE s.singleton=1`,
       args: where.args,
     },
-    'public'
+    route
   );
   record(timings, 'candidates', start, result);
   return result.rows;
@@ -223,21 +223,30 @@ function installDefaults(cache: SearchCache, rows: DatabaseResult['rows']) {
 // when two accounts open the page during the same Worker startup.
 const pending = new WeakMap<ReturnType<typeof getDb>, Promise<SearchCache | null>>();
 
-async function prepareDefaults(timings?: SearchTimings) {
-  const [cache, rows] = await Promise.all([getSearchSnapshot(timings), readDefaults(timings)]);
+async function prepareDefaults(timings?: SearchTimings, route?: PublicRead) {
+  const ready = currentSearchSnapshot();
+  if (ready?.defaults) return ready;
+  const [cache, rows] = await Promise.all([
+    getSearchSnapshot(timings, route),
+    readDefaults(timings, route),
+  ]);
   if (cache) installDefaults(cache, rows);
   return cache;
 }
 
 export async function coldDefaultSearch(userId: string, timings?: SearchTimings) {
   const db = getDb();
+  if (!pending.has(db) && !needsSearchSnapshot()) return;
+  // A replica must observe at least the primary read, including relationship
+  // changes that do not change the catalog generation. No bookmark => primary.
+  const saved = await readHistory(userId, timings);
   let shared = pending.get(db);
   if (!shared) {
-    if (!needsSearchSnapshot()) return;
-    shared = prepareDefaults(timings).finally(() => pending.delete(db));
+    const route = saved.bookmark ? { after: saved.bookmark } : undefined;
+    shared = prepareDefaults(timings, route).finally(() => pending.delete(db));
     pending.set(db, shared);
   }
-  const [snapshot, saved] = await Promise.all([shared, readHistory(userId, timings)]);
+  const snapshot = await shared;
   if (!snapshot) return;
   return { snapshot, ...(await mapHistory(userId, snapshot, saved, timings)) };
 }
@@ -245,7 +254,7 @@ export async function coldDefaultSearch(userId: string, timings?: SearchTimings)
 export async function loadCards(
   ids: number[],
   cache: SearchCache | null,
-  publicRead?: { timings?: SearchTimings }
+  publicRead?: { timings?: SearchTimings; route?: PublicRead }
 ) {
   const cards = new Map<number, AnimeItem>();
   const missing: number[] = [];
@@ -268,7 +277,7 @@ export async function loadCards(
             : 'SELECT * FROM anime_data WHERE mal_id IN (SELECT value FROM json_each(?))',
         args: [JSON.stringify(missing)],
       },
-      publicRead && cache ? 'public' : undefined
+      publicRead?.route
     );
     if (publicRead && cache) validateGeneration(cache, result.rows);
     record(publicRead?.timings, 'cards', started, result);
@@ -287,24 +296,27 @@ async function readHistory(userId: string, timings?: SearchTimings) {
   const start = performance.now();
   const db = getDb();
   // The primary confirms catalog membership and the current generation.
-  const result = await db.execute({
-    sql: `SELECT s.generation,aw.mal_id AS saved_id,aw.title AS saved_title,ut.name AS tag_name,
+  const result = await db.execute(
+    {
+      sql: `SELECT s.generation,aw.mal_id AS saved_id,aw.title AS saved_title,ut.name AS tag_name,
                 c.mal_id
          FROM anime_search_summary s
          LEFT JOIN anime_watchlist aw ON aw.user_id=?
          LEFT JOIN user_tags ut ON ut.id=aw.tag_id AND ut.user_id=aw.user_id
          LEFT JOIN anime_data c ON c.mal_id=aw.mal_id
          WHERE s.singleton=1`,
-    args: [userId],
-  });
+      args: [userId],
+    },
+    'primary'
+  );
   record(timings, 'history', start, result);
-  return result.rows;
+  return result;
 }
 
 async function mapHistory(
   userId: string,
   cache: SearchCache,
-  rows: DatabaseResult['rows'],
+  { rows, bookmark }: DatabaseResult,
   timings?: SearchTimings
 ) {
   validateGeneration(cache, rows);
@@ -322,7 +334,7 @@ async function mapHistory(
   const cards = await loadCards(
     known.map((row) => Number(row.mal_id)),
     cache,
-    { timings }
+    { timings, route: bookmark ? { after: bookmark } : undefined }
   );
   return { watchlist, history: [...cards.values()] };
 }

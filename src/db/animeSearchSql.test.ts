@@ -91,7 +91,7 @@ describe('buildAnimeSearchWhere', () => {
         { sql: expect.stringContaining('SELECT COUNT(*) AS count'), args: [] },
         { sql: expect.stringContaining('ORDER BY score DESC, mal_id ASC'), args: [7, 13] },
       ],
-      'read'
+      'public'
     );
     expect(result).toMatchObject({
       totalFiltered: 42,

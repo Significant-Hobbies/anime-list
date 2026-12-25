@@ -13,10 +13,11 @@ function createFakeDatabase() {
   const sessionBatch = vi.fn(async (statements: unknown[]) =>
     statements.map(() => ({ results: [], meta: { changes: 0 } }))
   );
-  const session = { prepare, batch: sessionBatch, getBookmark: vi.fn(() => null) };
+  const session = { prepare, batch: sessionBatch, getBookmark: vi.fn((): string | null => null) };
   const withSession = vi.fn(() => session);
 
   return {
+    session,
     database: { prepare, batch, withSession } as unknown as D1Database,
     prepare,
     bind,
@@ -63,6 +64,16 @@ describe('D1 database client', () => {
     expect(fake.all).toHaveBeenCalledOnce();
     expect(fake.withSession).not.toHaveBeenCalled();
   });
+  it('takes a bookmark from the primary for subsequent public queries', async () => {
+    const fake = createFakeDatabase();
+    fake.session.getBookmark.mockReturnValueOnce('recent');
+    const db = createD1Client(fake.database);
+    expect((await db.execute('SELECT 1', 'primary')).bookmark).toBe('recent');
+    expect(fake.withSession).toHaveBeenLastCalledWith('first-primary');
+    await db.batch(['SELECT 1'], { after: 'recent' });
+    expect(fake.withSession).toHaveBeenLastCalledWith('recent');
+  });
+
   it('uses an unconstrained D1 session only for explicit public catalog reads', async () => {
     const fake = createFakeDatabase();
     const db = createD1Client(fake.database);
@@ -73,7 +84,8 @@ describe('D1 database client', () => {
     expect(fake.withSession).toHaveBeenCalledWith('first-unconstrained');
     expect(fake.sessionBatch).toHaveBeenCalledOnce();
     expect(fake.batch).not.toHaveBeenCalled();
-    await db.execute('SELECT 1', 'public');
+    await db.execute('SELECT 1', { after: 'bookmark' });
+    expect(fake.withSession).toHaveBeenLastCalledWith('bookmark');
     expect(fake.withSession).toHaveBeenCalledTimes(2);
   });
 });

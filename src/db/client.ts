@@ -14,13 +14,16 @@ export interface DatabaseResult {
   rowsAffected: number;
   sqlMs?: number;
   primary?: boolean;
+  bookmark?: string;
 }
 
+export type PublicRead = { after: string };
+
 export interface DatabaseClient {
-  execute(statement: DatabaseStatement, mode?: 'public'): Promise<DatabaseResult>;
+  execute(statement: DatabaseStatement, mode?: 'primary' | PublicRead): Promise<DatabaseResult>;
   batch(
     statements: DatabaseStatement[],
-    mode?: 'read' | 'write' | 'public'
+    mode?: 'read' | 'write' | 'public' | PublicRead
   ): Promise<DatabaseResult[]>;
 }
 
@@ -68,12 +71,17 @@ export function createD1Client(database: D1Database): DatabaseClient {
 
   // Read-only is not sufficient for replica safety: library reads must
   // observe edits immediately. Require an explicit public catalog opt-in.
-  const target = (mode?: string) =>
-    mode === 'public' ? database.withSession('first-unconstrained') : database;
+  const target = (mode?: string | PublicRead) => {
+    if (typeof mode === 'object') return database.withSession(mode.after);
+    return mode === 'public' ? database.withSession('first-unconstrained') : database;
+  };
   return {
     async execute(statement, mode) {
-      const result = await prepare(target(mode), statement).all<Record<string, unknown>>();
-      return toResult(result);
+      const session = mode === 'primary' ? database.withSession('first-primary') : undefined;
+      const result = await prepare(session ?? target(mode), statement).all<
+        Record<string, unknown>
+      >();
+      return { ...toResult(result), bookmark: session?.getBookmark() ?? undefined };
     },
 
     async batch(statements, mode) {
