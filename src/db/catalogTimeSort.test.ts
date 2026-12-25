@@ -462,58 +462,6 @@ describe('database-first recommendations', () => {
     expect(index.previous.get(50)).toEqual(new Set([40]));
   });
 
-  it('routes only public projections to replicas and rejects stale cards before sharing them', async () => {
-    const client = getDb();
-    const execute = client.execute;
-    const spy = vi.spyOn(client, 'execute').mockImplementation(async (statement, mode) => {
-      const result = await execute(statement, mode);
-      if (mode === 'primary') result.bookmark = 'test-position';
-      if (typeof statement !== 'string' && statement.sql.includes('json_each(?)')) {
-        expect(mode).toEqual({ after: 'test-position' });
-        expect(statement.args).toEqual(['[10,40]']);
-        const plan = db.prepare('EXPLAIN QUERY PLAN ' + statement.sql).all('[10,40]');
-        expect(plan.map((row) => row.detail).join(' ')).toContain(
-          'SEARCH c USING INTEGER PRIMARY KEY'
-        );
-        for (const row of result.rows) row.generation = 0;
-      }
-      return result;
-    });
-    const batches = vi.spyOn(client, 'batch');
-    const snapshot = await getSearchSnapshot();
-    expect(batches.mock.calls[0][1]).toBeUndefined();
-    await expect(searchHistory('reader', snapshot!)).rejects.toThrow('Catalog changed');
-    expect(snapshot!.details.size).toBe(0);
-    expect(spy.mock.calls[0][1]).toBe('primary');
-    expect(spy.mock.calls[0][0]).toMatchObject({ args: ['reader'] });
-    expect(spy.mock.calls).toHaveLength(2);
-  });
-
-  it('bounds every cold public read by the primary watchlist bookmark', async () => {
-    const client = getDb();
-    const execute = client.execute;
-    const calls = vi.spyOn(client, 'execute').mockImplementation(async (statement, mode) => {
-      const result = await execute(statement, mode);
-      return mode === 'primary' ? { ...result, bookmark: 'latest' } : result;
-    });
-    const batch = vi.spyOn(client, 'batch');
-    const response = await searchWithSnapshot({
-      ...filterRequestSchema.parse({
-        sortBy: 'recommended',
-        filters: DEFAULT_ANIME_ADVANCED_FILTERS,
-        defaultPopularity: true,
-      }),
-      userId: 'reader',
-    });
-    expect(response.cachePath).toBe('projected');
-    expect(calls.mock.calls.map(([, mode]) => mode)).toEqual([
-      'primary',
-      { after: 'latest' },
-      { after: 'latest' },
-    ]);
-    expect(batch.mock.calls.map(([, mode]) => mode)).toEqual([{ after: 'latest' }]);
-  });
-
   it('overlaps cold reads, shares only public work and preserves all four personalized pages', async () => {
     const request = filterRequestSchema.parse({
       sortBy: 'recommended',
@@ -542,7 +490,7 @@ describe('database-first recommendations', () => {
       searchWithSnapshot({ ...request, userId, timings: userId === 'reader' ? timings : [] })
     );
     try {
-      await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+      expect(reads).toHaveBeenCalledTimes(1);
       expect(statementsRead.filter((s) => s.includes('AS saved_id'))).toHaveLength(2);
       expect(statementsRead.filter((s) => s.includes('SELECT s.generation,c.mal_id'))).toHaveLength(
         1
@@ -555,11 +503,10 @@ describe('database-first recommendations', () => {
     expect(results[0].watchStatusPages).toHaveLength(3);
     expect(timings.map((t) => t.split(';')[0]).sort()).toEqual([
       'candidates',
-      'cards',
       'franchises',
       'history',
     ]);
-    expect(statementsRead).toHaveLength(6);
+    expect(statementsRead).toHaveLength(5);
     statementsRead.length = 0;
     expect(await searchWithSnapshot({ ...request, userId: 'reader' })).toEqual(results[0]);
     expect(statementsRead).toHaveLength(1);
@@ -586,13 +533,11 @@ describe('database-first recommendations', () => {
           return batch(statements, mode);
         });
       }
-      vi.spyOn(client, 'execute')
-        .mockImplementationOnce(execute)
-        .mockImplementationOnce(async (statement) => {
-          const result = empty ? execute(statement) : null;
-          db.exec('UPDATE anime_data SET members=123456 WHERE mal_id=10');
-          return result ?? execute(statement);
-        });
+      vi.spyOn(client, 'execute').mockImplementationOnce(async (statement) => {
+        const result = empty ? execute(statement) : null;
+        db.exec('UPDATE anime_data SET members=123456 WHERE mal_id=10');
+        return result ?? execute(statement);
+      });
       expect((await searchWithSnapshot(request)).cachePath).toBe('memory');
       const retry = await searchWithSnapshot(request);
       expect(retry.cachePath).toBe('projected');
