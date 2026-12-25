@@ -424,7 +424,11 @@ describe('catalog time sorting', () => {
 
 describe('database-first recommendations', () => {
   beforeEach(async () => {
-    for (const migration of ['0006_assistant_franchises', '0016_anime_search_summary']) {
+    for (const migration of [
+      '0006_assistant_franchises',
+      '0016_anime_search_summary',
+      '0017_anime_card_generation',
+    ]) {
       db.exec(
         readFileSync(new URL(`../../migrations/d1/${migration}.sql`, import.meta.url), 'utf8')
       );
@@ -497,6 +501,11 @@ describe('database-first recommendations', () => {
     expect(await getEnrichedAnimeWatchlist('other')).toMatchObject([
       { mal_id: '30', watchStatus: 'Watching', note: undefined },
     ]);
+    db.exec("UPDATE anime_data SET episodes=57, image='updated.jpg' WHERE mal_id=10");
+    expect(await getEnrichedAnimeWatchlist('reader')).toContainEqual(
+      expect.objectContaining({ mal_id: '10', episodes: 57, image: 'updated.jpg' })
+    );
+    expect(db.prepare('SELECT payload FROM anime_search_summary').get()?.payload).toBeTruthy();
     db.exec("UPDATE anime_data SET title='Fresh name' WHERE mal_id=10");
     expect(await getEnrichedAnimeWatchlist('reader')).toContainEqual(
       expect.objectContaining({ mal_id: '10', title: 'Fresh name' })
