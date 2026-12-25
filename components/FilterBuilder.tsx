@@ -478,6 +478,9 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
   useEffect(() => {
     setInputValue(searchText);
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
   }, [searchText]);
 
   const handleInputChange = (value: string) => {
@@ -561,7 +564,12 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
   const searchRequest = useMemo(() => buildSearchOpts(), [buildSearchOpts]);
   const filterKey = useMemo(() => JSON.stringify(searchRequest), [searchRequest]);
-  const debouncedFilterKey = useDebouncedValue(filterKey, SEARCH_QUERY_DEBOUNCE_MS);
+  // Committed title changes have already waited for the input timer.
+  const debouncedFilterKey = useDebouncedValue(
+    filterKey,
+    SEARCH_QUERY_DEBOUNCE_MS,
+    JSON.stringify([loading, user?.id, searchText])
+  );
   const debouncedSearchRequest = useMemo(
     () => JSON.parse(debouncedFilterKey) as AnimeSearchRequest,
     [debouncedFilterKey]
@@ -774,6 +782,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
               <ActiveFilterChip
                 label={`Search: ${searchText.trim()}`}
                 onRemove={() => {
+                  if (debounceRef.current) clearTimeout(debounceRef.current);
                   setInputValue('');
                   setSearchText('');
                   resetPage();
