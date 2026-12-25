@@ -169,6 +169,15 @@ function filterStatus(
   );
 }
 
+function shouldMixDiscoveries(params: SearchParams, watchlist: WatchlistData | null) {
+  return (
+    watchlist &&
+    params.airing === 'any' &&
+    isDefaultSearch(params.filters, params.defaultPopularity) &&
+    Object.keys(watchlist.anime).length > 0
+  );
+}
+
 async function recommendedSearch(
   catalog: AnimeItem[],
   candidates: AnimeItem[],
@@ -210,14 +219,19 @@ async function recommendedSearch(
     );
     for (const item of top) item.anime = cards.get(item.anime.mal_id) ?? item.anime;
   }
+  const collapse = exactTitles.size === 0 && includeWatched.length === 0;
+  const mixAt = collapse && shouldMixDiscoveries(params, watchlist) ? Date.now() : undefined;
   const pages = batches.map((batch) => {
-    const { groups, present } = seriesRecommendations(
+    const { totalFiltered, page } = seriesRecommendations(
       rerank(batch),
       index,
       watchlist,
-      exactTitles.size === 0 && includeWatched.length === 0
+      collapse
     );
-    return { totalFiltered: groups.length, items: takePage(groups, pagesize, offset).map(present) };
+    return {
+      totalFiltered,
+      items: page(offset, pagesize, mixAt),
+    };
   });
   const display = snapshot
     ? await loadCards(

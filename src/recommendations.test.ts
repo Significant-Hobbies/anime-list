@@ -1,3 +1,5 @@
+import { buildFranchiseIndex } from './animeFranchises';
+import { seriesRecommendations } from './animeSeriesRecommendations';
 import { buildTasteRecommendations } from './recommendations';
 import { rankAnimeSearch } from './searchRecommendations';
 import type { AnimeItem } from './types/anime';
@@ -174,4 +176,27 @@ it('uses synopsis similarity to rank otherwise equal recommendations', () => {
   );
 
   expect(result.ranked.map(({ anime }) => anime.mal_id)).toEqual([1, 3, 2]);
+});
+
+it('mixes unsaved starting points only within the first twenty and before pagination', () => {
+  const ranked = Array.from({ length: 25 }, (_, i) => ({
+    anime: anime(i + 1, 'Series ' + (i + 1), ['Comedy']),
+    score: 25 - i,
+  }));
+  const index = buildFranchiseIndex([], new Map());
+  const watchlist = {
+    user: { id: 'reader', name: '' },
+    anime: Object.fromEntries(
+      ranked
+        .slice(0, 17)
+        .map(({ anime }) => [anime.mal_id, { id: String(anime.mal_id), status: 'Watching' }])
+    ),
+  };
+  const { page } = seriesRecommendations(ranked, index, watchlist, true);
+  const time = Date.UTC(2026, 1);
+  const mixed = page(0, 25, time);
+  expect(mixed.slice(0, 6).map((r) => r.anime.mal_id)).toEqual([18, 1, 19, 2, 20, 3]);
+  expect(mixed.slice(20)).toEqual(ranked.slice(20));
+  expect([...page(0, 19, time), ...page(19, 2, time), ...page(21, 4, time)]).toEqual(mixed);
+  expect(page(0, 25)).toEqual(ranked);
 });
