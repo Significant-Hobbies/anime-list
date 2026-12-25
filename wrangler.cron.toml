@@ -4,6 +4,10 @@ workers_dev = true
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat_v2"]
 
+# Keep bulk recommendation reads close to the D1 primary observed in KIX.
+[placement]
+region = "gcp:asia-northeast2"
+
 [dev]
 port = 8787
 
