@@ -1,5 +1,8 @@
 import {
   getSearchSnapshot,
+  coldDefaultSearch,
+  isDefaultSearch,
+  type SearchTimings,
   loadCards,
   type SearchCache,
   searchCandidates,
@@ -95,6 +98,7 @@ export interface SearchParams {
   pagesize: number;
   offset: number;
   userId?: string;
+  timings?: SearchTimings;
 }
 
 function matchesDefaultPopularity(anime: AnimeItem, isAiring: boolean, window: AiringWindow) {
@@ -290,7 +294,8 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
 
 export async function executeProjectedSearch(
   params: SearchParams & { userId: string },
-  snapshot: SearchCache
+  snapshot: SearchCache,
+  cold?: NonNullable<Awaited<ReturnType<typeof coldDefaultSearch>>>
 ) {
   const { filters, exactTitles } = prepareTitleSearch(params.filters);
   const now = Date.now();
@@ -298,8 +303,8 @@ export async function executeProjectedSearch(
     ? { earliest: now - DEFAULT_ANIME_AIRING_WEEKS * 7 * 86_400_000, latest: now }
     : undefined;
   const [rows, { history, watchlist }] = await Promise.all([
-    searchCandidates(filters, Boolean(window), snapshot),
-    searchHistory(params.userId, snapshot),
+    searchCandidates(filters, Boolean(window), snapshot, params.timings),
+    cold ?? searchHistory(params.userId, snapshot, params.timings),
   ]);
   const candidates = filterAiring(filterAnimeList(rows, filters), params.airing, window);
   return recommendedSearch(
@@ -315,9 +320,12 @@ export async function executeProjectedSearch(
 export async function searchWithSnapshot(params: SearchParams) {
   if (params.sortBy === 'recommended' && params.userId) {
     try {
-      const snapshot = await getSearchSnapshot();
+      const cold = isDefaultSearch(params.filters, params.defaultPopularity)
+        ? await coldDefaultSearch(params.userId, params.timings)
+        : undefined;
+      const snapshot = cold?.snapshot ?? (await getSearchSnapshot(params.timings));
       if (snapshot)
-        return await executeProjectedSearch({ ...params, userId: params.userId }, snapshot);
+        return await executeProjectedSearch({ ...params, userId: params.userId }, snapshot, cold);
     } catch {
       console.warn('[search] Projection unavailable, using catalog fallback');
     }

@@ -428,6 +428,7 @@ describe('database-first recommendations', () => {
       '0006_assistant_franchises',
       '0016_anime_search_summary',
       '0017_anime_card_generation',
+      '0018_anime_search_indexes',
     ]) {
       db.exec(
         readFileSync(new URL(`../../migrations/d1/${migration}.sql`, import.meta.url), 'utf8')
@@ -442,6 +443,89 @@ describe('database-first recommendations', () => {
  INSERT INTO anime_watchlist(user_id,mal_id,tag_id,note) VALUES
  ('reader','10','a','private'),('reader','40','a',NULL),('other','30','b',NULL);`);
     await refreshSearchSummary();
+  });
+
+  it('overlaps cold reads, shares only public work and preserves all four personalized pages', async () => {
+    const request = filterRequestSchema.parse({
+      sortBy: 'recommended',
+      filters: DEFAULT_ANIME_ADVANCED_FILTERS,
+      defaultPopularity: true,
+      hideWatched: ['Done', 'Watching'],
+      warmWatchTags: ['Done', 'Watching'],
+    });
+    const readers = ['reader', 'other'];
+    const expected = await Promise.all(
+      readers.map((userId) => executeSearch({ ...request, userId }))
+    );
+    const client = getDb();
+    const batch = client.batch;
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const reads = vi.spyOn(client, 'batch').mockImplementationOnce(async (statements, mode) => {
+      await gate;
+      return batch(statements, mode);
+    });
+    statementsRead.length = 0;
+    const timings: string[] = [];
+    const searches = readers.map((userId) =>
+      searchWithSnapshot({ ...request, userId, timings: userId === 'reader' ? timings : [] })
+    );
+    try {
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(statementsRead.filter((s) => s.includes('AS saved_id'))).toHaveLength(2);
+      expect(statementsRead.filter((s) => s.includes('FROM anime_data c'))).toHaveLength(1);
+    } finally {
+      resume();
+    }
+    const results = await Promise.all(searches);
+    expect(results).toEqual(expected.map((page) => ({ ...page, cachePath: 'projected' })));
+    expect(results[0].watchStatusPages).toHaveLength(3);
+    expect(timings.map((t) => t.split(';')[0]).sort()).toEqual([
+      'candidates',
+      'franchises',
+      'history',
+    ]);
+    expect(statementsRead).toHaveLength(5);
+    statementsRead.length = 0;
+    expect(await searchWithSnapshot({ ...request, userId: 'reader' })).toEqual(results[0]);
+    expect(statementsRead).toHaveLength(1);
+  });
+
+  it('uses both search indexes for the real default statements', async () => {
+    const client = getDb();
+    const execute = client.execute;
+    const plans: string[] = [];
+    vi.spyOn(client, 'execute').mockImplementation(async (statement) => {
+      if (typeof statement !== 'string' && statement.sql.includes('FROM anime_data c')) {
+        plans.push(
+          ...db
+            .prepare('EXPLAIN QUERY PLAN ' + statement.sql)
+            .all(...(statement.args as number[]))
+            .map((row) => String(row.detail))
+        );
+      }
+      return execute(statement);
+    });
+    await searchWithSnapshot({
+      ...filterRequestSchema.parse({
+        sortBy: 'recommended',
+        filters: DEFAULT_ANIME_ADVANCED_FILTERS,
+        defaultPopularity: true,
+      }),
+      userId: 'reader',
+    });
+    const edges = statementsRead.find((sql) => sql.includes('AS edges'))!;
+    plans.push(
+      ...db
+        .prepare('EXPLAIN QUERY PLAN ' + edges)
+        .all()
+        .map((row) => String(row.detail))
+    );
+    expect(plans.join(' ')).toContain('idx_anime_default_window');
+    expect(plans.join(' ')).toContain('COVERING INDEX idx_anime_franchise_groups');
+    expect(plans.join(' ')).not.toMatch(/SCAN c\b|TEMP B-TREE/);
   });
 
   it('matches legacy pages across cold, warm, alias, series and account changes', async () => {

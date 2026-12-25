@@ -493,7 +493,9 @@ app.post('/api/search', optionalAuth, async (c) => {
     c.header('Cache-Control', 'private, no-store');
     if (!user) return c.json({ error: 'Sign in to sort by recommendations.' }, 401);
   }
+  const timings: string[] = [];
   const result = await searchWithSnapshot({
+    timings,
     ...parsed.data,
     userId: user?.userId,
   });
@@ -502,6 +504,7 @@ app.post('/api/search', optionalAuth, async (c) => {
     filteredList: result.filteredList,
     watchStatusPages: result.watchStatusPages,
   });
+  if (timings.length) response.headers.set('Server-Timing', timings.join(', '));
   response.headers.set('X-Search-Cache', 'BYPASS');
   response.headers.set('X-Search-Path', result.cachePath);
   return response;
