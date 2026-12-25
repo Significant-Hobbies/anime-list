@@ -445,6 +445,23 @@ describe('database-first recommendations', () => {
     await refreshSearchSummary();
   });
 
+  it('keeps directed and missing predecessors distinct from related titles', async () => {
+    db.exec(`INSERT INTO assistant_franchise_edges VALUES
+      (20,'prequel','anime',30,'Earlier'), (30,'side story','anime',40,'Side'),
+      (10,'prequel','anime',999,'Missing'), (40,'sequel','anime',50,'Next');
+      UPDATE anime_data SET title_english='Earlier' WHERE mal_id=30;`);
+    await refreshSearchSummary();
+    const snapshot = await openSearchSnapshot();
+    const index = snapshot!.index;
+    expect(index.previous.get(20)).toEqual(new Set([10, 30]));
+    expect(index.previous.get(10)).toEqual(new Set([999]));
+    expect(index.catalog.has(999)).toBe(false);
+    expect(index.catalog.get(30)?.title).toBe('Earlier');
+    expect(index.links.get(30)?.has(40)).toBe(true);
+    expect(index.series.get(30)).not.toBe(index.series.get(40));
+    expect(index.previous.get(50)).toEqual(new Set([40]));
+  });
+
   it('overlaps cold reads, shares only public work and preserves all four personalized pages', async () => {
     const request = filterRequestSchema.parse({
       sortBy: 'recommended',
@@ -475,7 +492,9 @@ describe('database-first recommendations', () => {
     try {
       expect(reads).toHaveBeenCalledTimes(1);
       expect(statementsRead.filter((s) => s.includes('AS saved_id'))).toHaveLength(2);
-      expect(statementsRead.filter((s) => s.includes('SELECT s.generation,c.*'))).toHaveLength(1);
+      expect(statementsRead.filter((s) => s.includes('SELECT s.generation,c.mal_id'))).toHaveLength(
+        1
+      );
     } finally {
       resume();
     }
@@ -531,7 +550,7 @@ describe('database-first recommendations', () => {
     const execute = client.execute;
     const plans: string[] = [];
     vi.spyOn(client, 'execute').mockImplementation(async (statement) => {
-      if (typeof statement !== 'string' && statement.sql.includes('SELECT s.generation,c.*')) {
+      if (typeof statement !== 'string' && statement.sql.includes('SELECT s.generation,c.mal_id')) {
         plans.push(
           ...db
             .prepare('EXPLAIN QUERY PLAN ' + statement.sql)
