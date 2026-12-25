@@ -343,6 +343,15 @@ function animeSearchQueryKey({ filters, opts }: AnimeSearchRequest) {
     : ['search', key];
 }
 
+function shouldWarmTags(opts: AnimeSearchRequest['opts']) {
+  return (
+    opts.sortBy === RECOMMENDED_SORT &&
+    opts.offset === 0 &&
+    opts.pagesize <= DEFAULT_ANIME_PAGE_SIZE &&
+    opts.includeWatched.length === 0
+  );
+}
+
 async function loadAnimeSearch(
   request: AnimeSearchRequest,
   watchTags: string[],
@@ -350,13 +359,7 @@ async function loadAnimeSearch(
   cache: ReturnType<typeof useResourceQueryCache>
 ): Promise<SearchResponse> {
   const { filters, opts } = request;
-  const warmWatchTags =
-    opts.sortBy === RECOMMENDED_SORT &&
-    opts.offset === 0 &&
-    opts.pagesize <= DEFAULT_ANIME_PAGE_SIZE &&
-    opts.includeWatched.length === 0
-      ? watchTags
-      : undefined;
+  const warmWatchTags = shouldWarmTags(opts) ? watchTags : undefined;
   const { watchStatusPages, ...page } = await searchAnime(
     filters,
     { ...opts, warmWatchTags },
@@ -512,7 +515,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
     initialData: DEFAULT_FILTER_ACTIONS,
   });
 
-  const { data: watchlistTagsData } = useQuery({
+  const { data: watchlistTagsData, isError: tagsFailed } = useQuery({
     queryKey: ['watchlist', 'tags'],
     queryFn: ({ signal }) => getWatchlistTags(signal),
     enabled: !!user,
@@ -564,11 +567,21 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
 
   const searchRequest = useMemo(() => buildSearchOpts(), [buildSearchOpts]);
   const filterKey = useMemo(() => JSON.stringify(searchRequest), [searchRequest]);
+  // Keep initial browsing parallel. A typed search needs the account's actual
+  // tag aliases for both the visible page and any requested filter variants.
+  const waitingForTitleTags = Boolean(
+    user &&
+      searchText.trim() &&
+      !watchlistTagsData &&
+      !tagsFailed &&
+      ((watchlistMode === 'hide' && selectedWatchTags === null) ||
+        shouldWarmTags(searchRequest.opts))
+  );
   // Committed title changes have already waited for the input timer.
   const debouncedFilterKey = useDebouncedValue(
     filterKey,
     SEARCH_QUERY_DEBOUNCE_MS,
-    JSON.stringify([loading, user?.id, searchText])
+    JSON.stringify([loading, user?.id, searchText, waitingForTitleTags])
   );
   const debouncedSearchRequest = useMemo(
     () => JSON.parse(debouncedFilterKey) as AnimeSearchRequest,
@@ -581,7 +594,7 @@ export default function FilterBuilder({ initialSearchData, initialSearchKey }: F
   const warmTags = animeWatchTagsToWarm(watchlistTags ?? []);
   const resource = useQuery<SearchResponse>({
     queryKey: animeSearchQueryKey(activeRequest),
-    enabled: !loading,
+    enabled: !loading && !waitingForTitleTags,
     queryFn: ({ signal }) =>
       track('POST /api/search', () => loadAnimeSearch(activeRequest, warmTags, signal, cache)),
     initialData:

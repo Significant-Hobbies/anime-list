@@ -558,3 +558,40 @@ test('title searches skip only the implicit year cutoff and restore it when clea
   await expect.poll(() => searches.at(-1)?.filters).toEqual([title, year]);
   await expect(yearChip).toBeVisible();
 });
+
+for (const selection of ['', '&wt=Done']) {
+  test(`a title waits for delayed watchlist aliases and sends one request (${selection || 'defaults'})`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem('mal_profile', JSON.stringify({ id: 'reader', name: 'Reader' }))
+    );
+    const searches = await serveSearch(page, ['Done', 'Deferred', 'Dropped']);
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/watchlist/tags', async (route) => {
+      await ready;
+      await route.fallback();
+    });
+    await page.goto('/search?page=2' + selection);
+    const titleRequests = () =>
+      searches.filter((q) => q.filters.some((f) => (f as { field: string }).field === 'title'));
+    const input = page.getByPlaceholder('Search anime titles…');
+    await input.pressSequentially('Vanitas', { delay: 20 });
+    await expect(page).toHaveURL(/q=Vanitas/);
+    await page.waitForTimeout(100);
+    release();
+    await expect.poll(titleRequests).toHaveLength(1);
+    await page.waitForTimeout(350);
+    expect(titleRequests()).toEqual([
+      expect.objectContaining({
+        offset: 0,
+        filters: expect.arrayContaining([{ field: 'title', action: 'CONTAINS', value: 'Vanitas' }]),
+        hideWatched: selection ? ['Done'] : ['Done', 'Deferred', 'Dropped'],
+        warmWatchTags: ['Done', 'Deferred'],
+      }),
+    ]);
+  });
+}
