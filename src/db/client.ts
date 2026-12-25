@@ -13,6 +13,8 @@ export interface DatabaseResult {
   rows: Record<string, unknown>[];
   rowsAffected: number;
   sqlMs?: number;
+  rowsRead?: number;
+  databaseMs?: number;
 }
 
 export interface DatabaseClient {
@@ -50,11 +52,18 @@ function prepare(
 
 function toResult(result: {
   results?: Record<string, unknown>[];
-  meta?: { changes?: number; timings?: { sql_duration_ms?: number } };
+  meta?: {
+    rows_read?: number;
+    duration?: number;
+    changes?: number;
+    timings?: { sql_duration_ms?: number };
+  };
 }): DatabaseResult {
   return {
     rows: result.results ?? [],
     rowsAffected: result.meta?.changes ?? 0,
+    rowsRead: result.meta?.rows_read,
+    databaseMs: result.meta?.duration,
     sqlMs: result.meta?.timings?.sql_duration_ms,
   };
 }

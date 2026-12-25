@@ -30,16 +30,30 @@ export function DiscoverPanel({
 export function DiscoverSearchInput({
   value,
   onChange,
+  onEnter,
   placeholder,
 }: {
   value: string;
   onChange: (value: string) => void;
+  onEnter?: (value: string) => void;
   placeholder: string;
 }) {
   return (
     <div className="relative flex-1 min-w-[min(100%,220px)]">
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
       <input
+        onKeyDown={(event) => {
+          if (
+            onEnter &&
+            event.key === 'Enter' &&
+            !event.repeat &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229
+          ) {
+            event.preventDefault();
+            onEnter(event.currentTarget.value);
+          }
+        }}
         aria-label={placeholder}
         placeholder={placeholder}
         value={value}

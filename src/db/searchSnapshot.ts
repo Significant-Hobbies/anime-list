@@ -7,6 +7,13 @@ import type { RecommendationSummary } from '../searchRecommendations';
 import { AnimeField, FilterAction } from '../config';
 import { isNumericField, type AnimeItem, type Filter } from '../types/anime';
 import type { WatchlistData } from '../types/watchlist';
+import {
+  cardColumns,
+  defaultWhere,
+  defaultPredicate,
+  projectionKey,
+  unpackCards,
+} from './searchCards';
 import { buildAnimeSearchWhere, mapAnimeRow } from './animeData';
 import { getDb, type DatabaseResult } from './client';
 
@@ -20,6 +27,11 @@ function record(
   if (!timings) return;
   timings.push(`${stage};dur=${Math.round(performance.now() - start)}`);
   for (const [i, result] of results.entries()) {
+    if (result.databaseMs !== undefined) {
+      const count = stage === 'franchises' || stage === 'candidates' ? result.rowsRead : undefined;
+      const desc = count === undefined ? '' : `;desc="${count} rows read"`;
+      timings.push(`${stage}_db${i + 1};dur=${result.databaseMs.toFixed(2)}${desc}`);
+    }
     if (result.sqlMs !== undefined)
       timings.push(`${stage}_sql${i + 1};dur=${result.sqlMs.toFixed(2)}`);
   }
@@ -31,9 +43,10 @@ export async function openSearchSnapshot(timings?: SearchTimings) {
   const db = getDb();
   const [summary, links] = await db.batch(
     [
-      'SELECT generation,payload FROM anime_search_summary WHERE singleton=1 AND model=1',
+      `SELECT generation,json_remove(payload,'$.packed') AS payload FROM anime_search_summary WHERE singleton=1 AND model=1`,
       // The ranker uses undirected links for affinity and directed links
-      // only for viewing order. Send a title only for a known predecessor.
+      // only for viewing order. Keep the first edge of each mirrored
+      // sequel/prequel pair, preserving one-sided and contradictory edges.
       `SELECT json_group_array(CASE WHEN c.mal_id IS NULL THEN
           json_array(e.source_id,e.target_id,CASE e.relation WHEN 'sequel' THEN 1 WHEN 'prequel' THEN 2 ELSE 0 END)
         ELSE json_array(e.source_id,e.target_id,CASE e.relation WHEN 'sequel' THEN 1 ELSE 2 END,
@@ -41,6 +54,10 @@ export async function openSearchSnapshot(timings?: SearchTimings) {
        FROM assistant_franchise_member_edges e
        LEFT JOIN anime_data c ON c.mal_id=CASE e.relation
          WHEN 'sequel' THEN e.source_id WHEN 'prequel' THEN e.target_id END
+       WHERE e.relation NOT IN ('prequel','sequel') OR e.source_id < e.target_id
+         OR NOT EXISTS (SELECT 1 FROM assistant_franchise_member_edges r
+           WHERE r.source_id=e.target_id AND r.target_id=e.source_id
+           AND r.relation=CASE e.relation WHEN 'sequel' THEN 'prequel' ELSE 'sequel' END)
        GROUP BY e.source_id / 128`,
     ],
     'write'
@@ -164,28 +181,33 @@ export function isDefaultSearch(filters: Filter[], defaultPopularity?: boolean) 
   );
 }
 
-// Default ranking, search results and watchlist cards share these fields.
-// Custom filters still fetch their own columns before ranking.
-const cardColumns = `c.mal_id,c.title,c.title_english,c.url,c.type,c.episodes,
-  c.score,c.scored_by,c.year,c.aired_from,c.status,c.members,c.favorites,
-  c.image,c.genres,c.themes,c.synopsis`;
-
-const defaultWhere = buildAnimeSearchWhere(DEFAULT_ANIME_ADVANCED_FILTERS as Filter[], 'any')!;
-const defaultPredicate = `${defaultWhere.whereClause.slice(6)}
-  AND (members>=${DEFAULT_ANIME_MIN_MEMBERS} OR lower(status)='currently airing')`;
-
+// Keep the indexed live query for legacy summaries and card-only edits.
+// The UNION skips the anime_data lookup altogether when the pack is valid.
+const nullCards = cardColumns
+  .split(',')
+  .map(() => 'NULL')
+  .join(',');
 async function readDefaults(timings?: SearchTimings) {
   const start = performance.now();
-  // ORDER BY mal_id forces a full table scan. Use the year index and sort the
-  // matching subset locally before calculating recommendation scores.
   const result = await getDb().execute({
-    sql: `SELECT s.generation,${cardColumns} FROM anime_search_summary s
-         LEFT JOIN anime_data c ON ${defaultPredicate}
-         WHERE s.singleton=1`,
-    args: defaultWhere.args,
+    sql: `WITH s AS MATERIALIZED (
+      SELECT generation, CASE WHEN model=1 THEN CASE
+        WHEN json_extract(payload,'$.packed.generation')=generation
+         AND json_extract(payload,'$.packed.key')=?
+        THEN json_extract(payload,'$.packed.cards') END END AS packed
+      FROM anime_search_summary WHERE singleton=1)
+      SELECT s.generation,${cardColumns},NULL AS packed FROM s
+        LEFT JOIN anime_data c ON ${defaultPredicate} WHERE s.packed IS NULL
+      UNION ALL SELECT generation,${nullCards},packed FROM s WHERE packed IS NOT NULL`,
+    args: [projectionKey, ...defaultWhere.args],
   });
   record(timings, 'candidates', start, result);
-  return result.rows;
+  const row = result.rows[0];
+  if (typeof row?.packed !== 'string') return result.rows;
+  const decodeStart = performance.now();
+  const cards = await unpackCards(row.packed);
+  record(timings, 'unpack', decodeStart);
+  return [{ generation: row.generation }, ...cards];
 }
 
 async function defaultCandidates(cache: SearchCache, timings?: SearchTimings) {

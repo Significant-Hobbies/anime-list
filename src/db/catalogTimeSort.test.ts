@@ -452,7 +452,7 @@ describe('database-first recommendations', () => {
 
   it('keeps directed and missing predecessors distinct from related titles', async () => {
     db.exec(`INSERT INTO assistant_franchise_edges VALUES
-      (20,'prequel','anime',30,'Earlier'), (30,'side story','anime',40,'Side'),
+      (20,'prequel','anime',10,'Duplicate'),(20,'prequel','anime',30,'Earlier'), (30,'side story','anime',40,'Side'),
       (10,'prequel','anime',999,'Missing'), (40,'sequel','anime',50,'Next');
       UPDATE anime_data SET title_english='Earlier' WHERE mal_id=30;`);
     await refreshSearchSummary();
@@ -546,6 +546,7 @@ describe('database-first recommendations', () => {
       'candidates',
       'franchises',
       'history',
+      'unpack',
     ]);
     expect(statementsRead).toHaveLength(5);
     statementsRead.length = 0;
@@ -585,6 +586,29 @@ describe('database-first recommendations', () => {
       expect(retry.filteredList.length).toBeGreaterThan(0);
     }
   );
+
+  it.each([
+    "UPDATE anime_data SET members=1,image='edited.jpg' WHERE mal_id=40",
+    "UPDATE anime_search_summary SET payload=json_remove(payload,'$.packed')",
+    "UPDATE anime_search_summary SET payload=json_set(payload,'$.packed.key','old')",
+  ])('uses live rows when the projection is unavailable after %s', async (edit) => {
+    db.exec(edit);
+    const timings: string[] = [];
+    const request = {
+      ...filterRequestSchema.parse({
+        sortBy: 'recommended',
+        filters: DEFAULT_ANIME_ADVANCED_FILTERS,
+        defaultPopularity: true,
+      }),
+      userId: 'reader',
+    };
+    const expected = await executeSearch(request);
+    expect(await searchWithSnapshot({ ...request, timings })).toEqual({
+      ...expected,
+      cachePath: 'projected',
+    });
+    expect(timings.some((t) => t.startsWith('unpack;'))).toBe(false);
+  });
 
   it('uses both search indexes for the real default statements', async () => {
     const client = getDb();
