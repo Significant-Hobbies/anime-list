@@ -19,6 +19,8 @@ function record(
 ) {
   if (!timings) return;
   timings.push(`${stage};dur=${Math.round(performance.now() - start)}`);
+  if (results[0]?.primary !== undefined)
+    timings.push(`${stage}_source;desc="${results[0].primary ? 'primary' : 'replica'}"`);
   for (const [i, result] of results.entries()) {
     if (result.sqlMs !== undefined)
       timings.push(`${stage}_sql${i + 1};dur=${result.sqlMs.toFixed(2)}`);
@@ -43,7 +45,7 @@ export async function openSearchSnapshot(timings?: SearchTimings) {
          WHEN 'sequel' THEN e.source_id WHEN 'prequel' THEN e.target_id END
        GROUP BY e.source_id / 128`,
     ],
-    'write'
+    'public'
   );
   record(timings, 'franchises', start, summary, links);
   const data = summary.rows[0]?.payload;
@@ -175,13 +177,16 @@ async function readDefaults(timings?: SearchTimings) {
   const where = buildAnimeSearchWhere(DEFAULT_ANIME_ADVANCED_FILTERS as Filter[], 'any')!;
   // ORDER BY mal_id forces a full table scan. Use the year index and sort the
   // matching subset locally before calculating recommendation scores.
-  const result = await getDb().execute({
-    sql: `SELECT s.generation,${cardColumns} FROM anime_search_summary s
+  const result = await getDb().execute(
+    {
+      sql: `SELECT s.generation,${cardColumns} FROM anime_search_summary s
          LEFT JOIN anime_data c ON ${where.whereClause.slice(6)}
            AND (members>=${DEFAULT_ANIME_MIN_MEMBERS} OR lower(status)='currently airing')
          WHERE s.singleton=1`,
-    args: where.args,
-  });
+      args: where.args,
+    },
+    'public'
+  );
   record(timings, 'candidates', start, result);
   return result.rows;
 }
@@ -232,12 +237,16 @@ export async function coldDefaultSearch(userId: string, timings?: SearchTimings)
     shared = prepareDefaults(timings).finally(() => pending.delete(db));
     pending.set(db, shared);
   }
-  const [snapshot, saved] = await Promise.all([shared, readHistory(userId, false, timings)]);
+  const [snapshot, saved] = await Promise.all([shared, readHistory(userId, timings)]);
   if (!snapshot) return;
-  return { snapshot, ...(await mapHistory(userId, snapshot, false, saved)) };
+  return { snapshot, ...(await mapHistory(userId, snapshot, saved, timings)) };
 }
 
-export async function loadCards(ids: number[], cache: SearchCache | null) {
+export async function loadCards(
+  ids: number[],
+  cache: SearchCache | null,
+  publicRead?: { timings?: SearchTimings }
+) {
   const cards = new Map<number, AnimeItem>();
   const missing: number[] = [];
   for (const id of new Set(ids)) {
@@ -246,11 +255,24 @@ export async function loadCards(ids: number[], cache: SearchCache | null) {
     else missing.push(id);
   }
   if (missing.length) {
-    const { rows } = await getDb().execute({
-      sql: 'SELECT * FROM anime_data WHERE mal_id IN (SELECT value FROM json_each(?))',
-      args: [JSON.stringify(missing)],
-    });
-    const items = rows.map(mapAnimeRow);
+    const started = performance.now();
+    // Never send a user identifier, tag, note or saved title to a replica.
+    // Only fetch missing catalog cards, in one indexed statement.
+    const result = await getDb().execute(
+      {
+        sql:
+          publicRead && cache
+            ? `SELECT s.generation,${cardColumns} FROM anime_search_summary s
+        LEFT JOIN anime_data c ON c.mal_id IN (SELECT value FROM json_each(?))
+        WHERE s.singleton=1`
+            : 'SELECT * FROM anime_data WHERE mal_id IN (SELECT value FROM json_each(?))',
+        args: [JSON.stringify(missing)],
+      },
+      publicRead && cache ? 'public' : undefined
+    );
+    if (publicRead && cache) validateGeneration(cache, result.rows);
+    record(publicRead?.timings, 'cards', started, result);
+    const items = result.rows.filter((row) => row.mal_id != null).map(mapAnimeRow);
     if (cache) cacheDetails(cache, items);
     for (const anime of items) cards.set(anime.mal_id, anime);
   }
@@ -258,18 +280,16 @@ export async function loadCards(ids: number[], cache: SearchCache | null) {
 }
 
 export async function searchHistory(userId: string, cache: SearchCache, timings?: SearchTimings) {
-  const warm = cache.details.size > 0;
-  return mapHistory(userId, cache, warm, await readHistory(userId, warm, timings));
+  return mapHistory(userId, cache, await readHistory(userId, timings), timings);
 }
 
-async function readHistory(userId: string, warm: boolean, timings?: SearchTimings) {
+async function readHistory(userId: string, timings?: SearchTimings) {
   const start = performance.now();
   const db = getDb();
-  // Preserve all saved IDs, including titles absent from the catalog. Only
-  // the public card projection is passed through mapAnimeRow into the cache.
+  // The primary confirms catalog membership and the current generation.
   const result = await db.execute({
     sql: `SELECT s.generation,aw.mal_id AS saved_id,aw.title AS saved_title,ut.name AS tag_name,
-                ${warm ? 'c.mal_id' : cardColumns}
+                c.mal_id
          FROM anime_search_summary s
          LEFT JOIN anime_watchlist aw ON aw.user_id=?
          LEFT JOIN user_tags ut ON ut.id=aw.tag_id AND ut.user_id=aw.user_id
@@ -284,8 +304,8 @@ async function readHistory(userId: string, warm: boolean, timings?: SearchTiming
 async function mapHistory(
   userId: string,
   cache: SearchCache,
-  warm: boolean,
-  rows: DatabaseResult['rows']
+  rows: DatabaseResult['rows'],
+  timings?: SearchTimings
 ) {
   validateGeneration(cache, rows);
   const watchlist: WatchlistData = { user: { id: userId, name: userId }, anime: {} };
@@ -299,16 +319,10 @@ async function mapHistory(
     };
   }
   const known = saved.filter((row) => row.mal_id != null);
-  const history = warm
-    ? [
-        ...(
-          await loadCards(
-            known.map((row) => Number(row.mal_id)),
-            cache
-          )
-        ).values(),
-      ]
-    : known.map(mapAnimeRow);
-  if (!warm) cacheDetails(cache, history);
-  return { watchlist, history };
+  const cards = await loadCards(
+    known.map((row) => Number(row.mal_id)),
+    cache,
+    { timings }
+  );
+  return { watchlist, history: [...cards.values()] };
 }
