@@ -12,7 +12,12 @@ import { filterRequestSchema } from '../validators/animeFilters';
 import { mangaFilterRequestSchema } from '../validators/mangaFilters';
 import { mangaStore } from '../store/mangaStore';
 import { animeStore } from '../store/animeStore';
-import { getSearchSnapshot, searchHistory, openSearchSnapshot } from './searchSnapshot';
+import {
+  coldDefaultSearch,
+  getSearchSnapshot,
+  searchHistory,
+  openSearchSnapshot,
+} from './searchSnapshot';
 import { refreshSearchSummary } from './searchSummary';
 import { DEFAULT_ANIME_ADVANCED_FILTERS } from '../../lib/animeSearchDefaults';
 import {
@@ -460,6 +465,42 @@ describe('database-first recommendations', () => {
     expect(index.links.get(30)?.has(40)).toBe(true);
     expect(index.series.get(30)).not.toBe(index.series.get(40));
     expect(index.previous.get(50)).toEqual(new Set([40]));
+  });
+
+  it('transfers overlapping cards once, retaining saved order, status and missing IDs', async () => {
+    db.exec(`UPDATE anime_data SET synopsis='Distinct synopsis ' || mal_id;
+      INSERT INTO anime_watchlist(user_id,mal_id,tag_id,title) VALUES
+      ('reader','50','a',NULL),('reader','999','a','Missing title');`);
+    await refreshSearchSummary();
+    const client = getDb();
+    const execute = client.execute;
+    let saved: Record<string, unknown>[] = [];
+    vi.spyOn(client, 'execute').mockImplementation(async (statement) => {
+      const result = await execute(statement);
+      if (typeof statement !== 'string' && statement.sql.includes('AS saved_id'))
+        saved = result.rows;
+      return result;
+    });
+    statementsRead.length = 0;
+    const result = await coldDefaultSearch('reader');
+    expect(statementsRead).toHaveLength(4);
+    expect(saved.find((row) => row.saved_id === '40')?.synopsis).toBeNull();
+    expect(saved.find((row) => row.saved_id === '10')?.synopsis).toBe('Distinct synopsis 10');
+    expect(result?.history.map((item) => item.synopsis)).toEqual([
+      'Distinct synopsis 10',
+      'Distinct synopsis 40',
+      'Distinct synopsis 50',
+    ]);
+    expect(result?.watchlist.anime['999']).toMatchObject({
+      status: 'Done',
+      title: 'Missing title',
+    });
+    expect(result?.snapshot.details.get(40)).not.toHaveProperty('note');
+    expect(await searchHistory('reader', result!.snapshot)).toEqual({
+      history: result?.history,
+      watchlist: result?.watchlist,
+    });
+    expect(statementsRead).toHaveLength(5);
   });
 
   it('overlaps cold reads, shares only public work and preserves all four personalized pages', async () => {

@@ -170,17 +170,19 @@ const cardColumns = `c.mal_id,c.title,c.title_english,c.url,c.type,c.episodes,
   c.score,c.scored_by,c.year,c.aired_from,c.status,c.members,c.favorites,
   c.image,c.genres,c.themes,c.synopsis`;
 
+const defaultWhere = buildAnimeSearchWhere(DEFAULT_ANIME_ADVANCED_FILTERS as Filter[], 'any')!;
+const defaultPredicate = `${defaultWhere.whereClause.slice(6)}
+  AND (members>=${DEFAULT_ANIME_MIN_MEMBERS} OR lower(status)='currently airing')`;
+
 async function readDefaults(timings?: SearchTimings) {
   const start = performance.now();
-  const where = buildAnimeSearchWhere(DEFAULT_ANIME_ADVANCED_FILTERS as Filter[], 'any')!;
   // ORDER BY mal_id forces a full table scan. Use the year index and sort the
   // matching subset locally before calculating recommendation scores.
   const result = await getDb().execute({
     sql: `SELECT s.generation,${cardColumns} FROM anime_search_summary s
-         LEFT JOIN anime_data c ON ${where.whereClause.slice(6)}
-           AND (members>=${DEFAULT_ANIME_MIN_MEMBERS} OR lower(status)='currently airing')
+         LEFT JOIN anime_data c ON ${defaultPredicate}
          WHERE s.singleton=1`,
-    args: where.args,
+    args: defaultWhere.args,
   });
   record(timings, 'candidates', start, result);
   return result.rows;
@@ -232,9 +234,9 @@ export async function coldDefaultSearch(userId: string, timings?: SearchTimings)
     shared = prepareDefaults(timings).finally(() => pending.delete(db));
     pending.set(db, shared);
   }
-  const [snapshot, saved] = await Promise.all([shared, readHistory(userId, false, timings)]);
+  const [snapshot, saved] = await Promise.all([shared, readHistory(userId, 'parallel', timings)]);
   if (!snapshot) return;
-  return { snapshot, ...(await mapHistory(userId, snapshot, false, saved)) };
+  return { snapshot, ...(await mapHistory(userId, snapshot, false, saved, snapshot.defaults)) };
 }
 
 export async function loadCards(ids: number[], cache: SearchCache | null) {
@@ -259,23 +261,32 @@ export async function loadCards(ids: number[], cache: SearchCache | null) {
 
 export async function searchHistory(userId: string, cache: SearchCache, timings?: SearchTimings) {
   const warm = cache.details.size > 0;
-  return mapHistory(userId, cache, warm, await readHistory(userId, warm, timings));
+  return mapHistory(userId, cache, warm, await readHistory(userId, warm ? 'ids' : 'full', timings));
 }
 
-async function readHistory(userId: string, warm: boolean, timings?: SearchTimings) {
+async function readHistory(
+  userId: string,
+  mode: 'parallel' | 'ids' | 'full',
+  timings?: SearchTimings
+) {
   const start = performance.now();
   const db = getDb();
-  // Preserve all saved IDs, including titles absent from the catalog. Only
-  // the public card projection is passed through mapAnimeRow into the cache.
+  // Omit only cards supplied by the simultaneous public read. Keep all saved
+  // IDs and statuses, including when SQL comparisons yield NULL. Noncanonical
+  // IDs must still use the database's original numeric join semantics.
+  const omitDefaults =
+    mode === 'parallel'
+      ? `AND (CAST(c.mal_id AS TEXT)=aw.mal_id AND ${defaultPredicate}) IS NOT TRUE`
+      : '';
   const result = await db.execute({
     sql: `SELECT s.generation,aw.mal_id AS saved_id,aw.title AS saved_title,ut.name AS tag_name,
-                ${warm ? 'c.mal_id' : cardColumns}
+                ${mode === 'ids' ? 'c.mal_id' : cardColumns}
          FROM anime_search_summary s
          LEFT JOIN anime_watchlist aw ON aw.user_id=?
          LEFT JOIN user_tags ut ON ut.id=aw.tag_id AND ut.user_id=aw.user_id
-         LEFT JOIN anime_data c ON c.mal_id=aw.mal_id
+         LEFT JOIN anime_data c ON c.mal_id=aw.mal_id ${omitDefaults}
          WHERE s.singleton=1`,
-    args: [userId],
+    args: mode === 'parallel' ? [userId, ...defaultWhere.args] : [userId],
   });
   record(timings, 'history', start, result);
   return result.rows;
@@ -285,7 +296,8 @@ async function mapHistory(
   userId: string,
   cache: SearchCache,
   warm: boolean,
-  rows: DatabaseResult['rows']
+  rows: DatabaseResult['rows'],
+  defaults?: AnimeItem[]
 ) {
   validateGeneration(cache, rows);
   const watchlist: WatchlistData = { user: { id: userId, name: userId }, anime: {} };
@@ -308,7 +320,19 @@ async function mapHistory(
           )
         ).values(),
       ]
-    : known.map(mapAnimeRow);
+    : historyCards(saved, defaults);
   if (!warm) cacheDetails(cache, history);
   return { watchlist, history };
+}
+
+// Reassemble in watchlist order: the text ranker samples by position.
+// Use the full default projection even when the bounded detail map is full.
+function historyCards(rows: DatabaseResult['rows'], defaults?: AnimeItem[]) {
+  const candidates = new Map(defaults?.map((item) => [String(item.mal_id), item]));
+  const history: AnimeItem[] = [];
+  for (const row of rows) {
+    const card = row.mal_id == null ? candidates.get(String(row.saved_id)) : mapAnimeRow(row);
+    if (card) history.push(card);
+  }
+  return history;
 }
