@@ -2,7 +2,7 @@ import { recommendationSummary } from '../searchRecommendations';
 import { getAllAnime } from './animeData';
 import { getDb } from './client';
 
-// Workers bind a single value. Wrangler's operator adapter renders SQL, so
+// Wrangler's operator adapter renders SQL, so
 // split at Unicode character boundaries below the per-statement size limit.
 export async function refreshSearchSummary() {
   const db = getDb();
@@ -15,14 +15,20 @@ export async function refreshSearchSummary() {
   const data = JSON.stringify(recommendationSummary(catalog));
   const chunks = data.match(/[\s\S]{1,16000}/gu)!;
   await db.batch(
-    chunks.map((chunk, i) => ({
-      sql: `UPDATE anime_search_summary SET payload=${i === 0 ? '?' : 'payload || ?'}, model=1 WHERE singleton=1 AND generation=?`,
-      args: [chunk, generation],
-    })),
+    [
+      ...chunks.map((chunk, i) => ({
+        sql: `UPDATE anime_search_summary SET payload=${i === 0 ? '?' : 'payload || ?'}, model=NULL WHERE singleton=1 AND generation=?`,
+        args: [chunk, generation],
+      })),
+      {
+        sql: 'UPDATE anime_search_summary SET model=1 WHERE singleton=1 AND generation=? AND json_valid(payload)',
+        args: [generation],
+      },
+    ],
     'write'
   );
   const verified = await db.execute({
-    sql: 'SELECT payload FROM anime_search_summary WHERE singleton=1 AND generation=?',
+    sql: 'SELECT payload FROM anime_search_summary WHERE singleton=1 AND generation=? AND model=1',
     args: [generation],
   });
   if (verified.rows[0]?.payload !== data)

@@ -1,4 +1,10 @@
-import { loadCards, type SearchCache, searchCandidates, searchHistory } from '../db/searchSnapshot';
+import {
+  getSearchSnapshot,
+  loadCards,
+  type SearchCache,
+  searchCandidates,
+  searchHistory,
+} from '../db/searchSnapshot';
 import { trace } from '../telemetry';
 import {
   DEFAULT_ANIME_AIRING_WEEKS,
@@ -171,7 +177,7 @@ async function recommendedSearch(
   const variants = watchStatusVariants(params);
   const primary = await filterStatus(candidates, watchlist, hideWatched, includeWatched);
   if (!primary.length && !variants.length) {
-    return { totalFiltered: 0, filteredList: [], cachePath: 'memory' };
+    return { totalFiltered: 0, filteredList: [], cachePath: snapshot ? 'projected' : 'memory' };
   }
   const index = snapshot
     ? { ...snapshot.index, catalog: new Map(snapshot.index.catalog) }
@@ -304,4 +310,17 @@ export async function executeProjectedSearch(
     params,
     snapshot
   );
+}
+
+export async function searchWithSnapshot(params: SearchParams) {
+  if (params.sortBy === 'recommended' && params.userId) {
+    try {
+      const snapshot = await getSearchSnapshot();
+      if (snapshot)
+        return await executeProjectedSearch({ ...params, userId: params.userId }, snapshot);
+    } catch {
+      console.warn('[search] Projection unavailable, using catalog fallback');
+    }
+  }
+  return executeSearch(params);
 }

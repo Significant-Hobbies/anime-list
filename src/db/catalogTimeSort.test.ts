@@ -15,7 +15,11 @@ import { animeStore } from '../store/animeStore';
 import { openSearchSnapshot } from './searchSnapshot';
 import { refreshSearchSummary } from './searchSummary';
 import { DEFAULT_ANIME_ADVANCED_FILTERS } from '../../lib/animeSearchDefaults';
-import { executeProjectedSearch, executeSearch } from '../controllers/searchController';
+import {
+  searchWithSnapshot,
+  executeProjectedSearch,
+  executeSearch,
+} from '../controllers/searchController';
 import { registerMangaRoutes } from '../worker/mangaRoutes';
 
 let db: DatabaseSync;
@@ -470,6 +474,26 @@ describe('database-first recommendations', () => {
     const actual = await executeProjectedSearch(params, snapshot!);
     expect(actual.filteredList).toEqual((await executeSearch(params)).filteredList);
     expect(JSON.stringify([...snapshot!.details.values()])).not.toContain('private');
+  });
+
+  it('uses a complete multi-chunk profile, then falls back when its generation is invalid', async () => {
+    db.prepare('UPDATE anime_data SET synopsis=? WHERE mal_id=10').run("Viewer's 🎬".repeat(3500));
+    statementsRead.length = 0;
+    await refreshSearchSummary();
+    expect(
+      statementsRead.filter((s) => s.startsWith('UPDATE anime_search_summary SET payload')).length
+    ).toBeGreaterThan(1);
+    const request = {
+      ...filterRequestSchema.parse({
+        sortBy: 'recommended',
+        filters: [{ field: 'title', action: 'CONTAINS', value: 'unknown' }],
+      }),
+      userId: 'reader',
+    };
+    expect((await searchWithSnapshot(request)).cachePath).toBe('projected');
+    db.exec('UPDATE anime_data SET score=6 WHERE mal_id=20');
+    expect(await searchWithSnapshot(request)).toEqual(await executeSearch(request));
+    expect(await searchWithSnapshot(request)).toEqual(await executeSearch(request));
   });
 
   it('invalidates on a scoring change and rejects a racing refresh', async () => {

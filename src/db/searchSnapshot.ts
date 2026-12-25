@@ -61,7 +61,7 @@ export async function getSearchSnapshot() {
     if (!snapshot) entry.expires = Date.now() + 60_000;
     return snapshot;
   } catch (error) {
-    caches.delete(db);
+    if (caches.get(db) === entry) caches.delete(db);
     throw error;
   }
 }
@@ -162,7 +162,8 @@ export async function searchHistory(userId: string, cache: SearchCache) {
     args: [userId],
   });
   if (Number(rows[0]?.generation) !== cache.generation) {
-    caches.delete(db);
+    const entry = caches.get(db);
+    if (entry && (await entry.value) === cache && caches.get(db) === entry) caches.delete(db);
     throw new Error('Catalog changed during recommendation search');
   }
   const watchlist: WatchlistData = { user: { id: userId, name: userId }, anime: {} };
