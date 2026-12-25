@@ -241,13 +241,13 @@ export async function executeSearch(params: SearchParams): Promise<SearchResult>
       cachePath: 'd1',
     };
   }
-  const catalog = await trace('db:search', () => animeStore.getAnimeList(), { project: 'mal-api' });
-  const candidates = filterAiring(filterAnimeList(catalog, filters), airing, airingWindow);
-
-  const watchlist =
+  const [catalog, watchlist] = await Promise.all([
+    trace('db:search', () => animeStore.getAnimeList(), { project: 'mal-api' }),
     userId && (sortBy === 'recommended' || includeWatched.length || hideWatched.length)
-      ? await getAnimeWatchlist(userId)
-      : null;
+      ? getAnimeWatchlist(userId)
+      : null,
+  ]);
+  const candidates = filterAiring(filterAnimeList(catalog, filters), airing, airingWindow);
   if (sortBy === 'recommended') {
     return recommendedSearch(catalog, candidates, watchlist, exactTitles, params);
   }
