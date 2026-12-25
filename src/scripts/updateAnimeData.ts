@@ -3,7 +3,7 @@ import 'dotenv/config';
 import { updateLatestTopAnimeData, updateLatestTwoSeasonData } from '../api';
 import { API_CONFIG } from '../config';
 import { configureOperatorDatabaseFromArgs } from '../db/operatorClient';
-import { animeStore } from '../store/animeStore';
+import { refreshSearchSummary } from '../db/searchSummary';
 
 /** Fetch the seasonal or full anime catalog and save it through Wrangler D1. */
 async function main() {
@@ -25,8 +25,7 @@ async function main() {
       await updateLatestTwoSeasonData();
     }
 
-    // Refresh the in-memory store cache
-    await animeStore.setAnimeList();
+    await refreshSearchSummary();
 
     console.log(`[${new Date().toISOString()}] ✓ Anime data update completed successfully`);
     process.exit(0);

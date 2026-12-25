@@ -5,6 +5,9 @@ import axios from 'axios';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { D1Database } from '@cloudflare/workers-types';
 import worker from './worker';
+import * as summaries from './db/searchSummary';
+import * as franchises from './assistant/franchiseCatalog';
+import { mangaStore } from './store/mangaStore';
 import { animeStore } from './store/animeStore';
 
 // Relations and recommendations fall back to an empty payload when the
@@ -752,3 +755,35 @@ describe('watchlist handlers', () => {
     expect(mockedAxios.get).toHaveBeenCalledTimes(providerCallsBeforeMissingId);
   });
 });
+
+it.each(['true', 'false'])(
+  'refreshes both caches with write freeze %s even if summary preparation fails',
+  async (freeze) => {
+    const summary = vi
+      .spyOn(summaries, 'refreshSearchSummary')
+      .mockRejectedValue(new Error('unavailable'));
+    const franchise = vi
+      .spyOn(franchises, 'refreshFranchiseIndex')
+      .mockResolvedValue({ selected: 0, refreshed: 0 });
+    const anime = vi.spyOn(animeStore, 'setAnimeList').mockResolvedValue(undefined);
+    const manga = vi.spyOn(mangaStore, 'setMangaList').mockResolvedValue(undefined);
+    try {
+      await worker.scheduled(
+        {} as ScheduledEvent,
+        {
+          DB: db as unknown as D1Database,
+          JWT_SECRET,
+          GOOGLE_CLIENT_ID: 'test',
+          WRITE_FREEZE: freeze,
+        },
+        executionCtx as unknown as ExecutionContext
+      );
+      expect(summary).toHaveBeenCalledTimes(freeze === 'true' ? 0 : 1);
+      expect(franchise).toHaveBeenCalledTimes(freeze === 'true' ? 0 : 1);
+      expect(anime).toHaveBeenCalledTimes(1);
+      expect(manga).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }
+);

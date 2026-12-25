@@ -43,6 +43,7 @@ const IGNORED_TABLES = new Set([
   '_cf_METADATA',
   'assistant_discovery_revision',
   'assistant_discovery_pages',
+  'anime_search_summary',
 ]);
 
 export function splitStatements(sql) {

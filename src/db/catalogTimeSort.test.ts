@@ -6,13 +6,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAllAnime, getSimpleAnimeSearchPage } from './animeData';
 import { getAllManga } from './mangaData';
 import { getEnrichedAnimeWatchlist } from './watchlist';
-import { setDbClient, type DatabaseStatement } from './client';
+import { getDb, setDbClient, type DatabaseStatement } from './client';
 import { getScoreSortedList } from '../utils/statistics';
 import { filterRequestSchema } from '../validators/animeFilters';
 import { mangaFilterRequestSchema } from '../validators/mangaFilters';
 import { mangaStore } from '../store/mangaStore';
 import { animeStore } from '../store/animeStore';
-import { executeSearch } from '../controllers/searchController';
+import { getSearchSnapshot, searchHistory, openSearchSnapshot } from './searchSnapshot';
+import { refreshSearchSummary } from './searchSummary';
+import { DEFAULT_ANIME_ADVANCED_FILTERS } from '../../lib/animeSearchDefaults';
+import {
+  searchWithSnapshot,
+  executeProjectedSearch,
+  executeSearch,
+} from '../controllers/searchController';
 import { registerMangaRoutes } from '../worker/mangaRoutes';
 
 let db: DatabaseSync;
@@ -413,4 +420,122 @@ describe('catalog time sorting', () => {
       expect(body.filteredList.map((item: { id: number }) => item.id)).toEqual(expected);
     }
   );
+});
+
+describe('database-first recommendations', () => {
+  beforeEach(async () => {
+    for (const migration of ['0006_assistant_franchises', '0016_anime_search_summary']) {
+      db.exec(
+        readFileSync(new URL(`../../migrations/d1/${migration}.sql`, import.meta.url), 'utf8')
+      );
+    }
+    db.exec(`UPDATE anime_data SET score=7+mal_id*0.01,scored_by=5000,members=101000,
+ genres='{"Action":1}',synopsis='Glacial adventure',themes='{"Space":1}';
+ UPDATE anime_data SET members=4 WHERE mal_id=10;
+ INSERT INTO assistant_franchise_edges VALUES (10,'sequel','anime',20,'Title 20');
+ INSERT INTO catalog_title_metadata VALUES('anime',30,'["Night flight"]','[]');
+ INSERT INTO user_tags(id,user_id,name) VALUES ('a','reader','Done'),('b','other','Watching');
+ INSERT INTO anime_watchlist(user_id,mal_id,tag_id,note) VALUES
+ ('reader','10','a','private'),('reader','40','a',NULL),('other','30','b',NULL);`);
+    await refreshSearchSummary();
+  });
+
+  it('matches legacy pages across cold, warm, alias, series and account changes', async () => {
+    const snapshot = await openSearchSnapshot();
+    expect(snapshot).toBeTruthy();
+    const request = {
+      sortBy: 'recommended',
+      filters: DEFAULT_ANIME_ADVANCED_FILTERS,
+      defaultPopularity: true,
+      hideWatched: ['Done'],
+      warmWatchTags: ['Done', 'Watching'],
+    };
+    for (const extra of [
+      {},
+      { offset: 1, pagesize: 2 },
+      { filters: [], defaultPopularity: false },
+      { filters: [{ field: 'title', action: 'CONTAINS', value: 'night' }] },
+      { filters: [{ field: 'title', action: 'CONTAINS', value: 'Title 20' }] },
+      { includeWatched: ['Done'], hideWatched: [] },
+    ]) {
+      for (const userId of ['reader', 'other', 'new']) {
+        const params = { ...filterRequestSchema.parse({ ...request, ...extra }), userId };
+        const expected = await executeSearch(params);
+        statementsRead.length = 0;
+        const actual = await executeProjectedSearch(params, snapshot!);
+        expect(actual).toEqual({ ...expected, cachePath: actual.cachePath });
+        expect(statementsRead.some((sql) => sql.includes('SELECT c.*,m.aliases,m.studios'))).toBe(
+          false
+        );
+      }
+    }
+    db.exec("DELETE FROM anime_watchlist WHERE user_id='reader'");
+    const params = { ...filterRequestSchema.parse(request), userId: 'reader' };
+    const actual = await executeProjectedSearch(params, snapshot!);
+    expect(actual.filteredList).toEqual((await executeSearch(params)).filteredList);
+    expect(JSON.stringify([...snapshot!.details.values()])).not.toContain('private');
+  });
+
+  it('uses a complete multi-chunk profile, then falls back when its generation is invalid', async () => {
+    db.prepare('UPDATE anime_data SET synopsis=? WHERE mal_id=10').run("Viewer's 🎬".repeat(3500));
+    statementsRead.length = 0;
+    await refreshSearchSummary();
+    expect(
+      statementsRead.filter((s) => s.startsWith('UPDATE anime_search_summary SET payload')).length
+    ).toBeGreaterThan(1);
+    const request = {
+      ...filterRequestSchema.parse({
+        sortBy: 'recommended',
+        filters: [{ field: 'title', action: 'CONTAINS', value: 'unknown' }],
+      }),
+      userId: 'reader',
+    };
+    expect((await searchWithSnapshot(request)).cachePath).toBe('projected');
+    db.exec('UPDATE anime_data SET score=6 WHERE mal_id=20');
+    expect(await searchWithSnapshot(request)).toEqual(await executeSearch(request));
+    expect(await searchWithSnapshot(request)).toEqual(await executeSearch(request));
+  });
+
+  it('ignores partial payloads and never waits for an unrelated replacement on stale reads', async () => {
+    const prior = await getSearchSnapshot();
+    db.exec("UPDATE anime_search_summary SET model=NULL,payload='{'");
+    expect(await openSearchSnapshot()).toBeNull();
+    db.exec('UPDATE anime_data SET score=6 WHERE mal_id=20');
+    await refreshSearchSummary();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_001);
+    const client = getDb();
+    const batch = client.batch;
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    vi.spyOn(client, 'batch').mockImplementationOnce(async (statements, mode) => {
+      await gate;
+      return batch(statements, mode);
+    });
+    const replacement = getSearchSnapshot();
+    try {
+      await expect(searchHistory('reader', prior!)).rejects.toThrow('Catalog changed');
+    } finally {
+      resume();
+    }
+    const fresh = await replacement;
+    expect(fresh).toBeTruthy();
+    expect(await getSearchSnapshot()).toBe(fresh);
+  });
+
+  it('invalidates on a scoring change and rejects a racing refresh', async () => {
+    db.exec('UPDATE anime_data SET score=5 WHERE mal_id=10');
+    expect(await openSearchSnapshot()).toBeNull();
+    const client = getDb();
+    const batch = client.batch;
+    vi.spyOn(client, 'batch').mockImplementationOnce((statements, mode) => {
+      db.exec("UPDATE anime_data SET title='Changed' WHERE mal_id=20");
+      return batch(statements, mode);
+    });
+    await expect(refreshSearchSummary()).rejects.toThrow('changed during preparation');
+    expect(await openSearchSnapshot()).toBeNull();
+    await refreshSearchSummary();
+    expect(await openSearchSnapshot()).toBeTruthy();
+  });
 });

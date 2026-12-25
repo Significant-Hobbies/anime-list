@@ -1,4 +1,4 @@
-import { createRecommendationText } from './recommendationText';
+import { createRecommendationText, SAMPLE_SIZE } from './recommendationText';
 import type { AnimeItem } from './types/anime';
 import type { WatchlistData } from './types/watchlist';
 import { getCatalogTime } from './utils/catalogTime';
@@ -29,12 +29,49 @@ function count(title: CatalogTitle, bands: Band[]) {
   }
 }
 
-function catalogProfile(catalog: readonly AnimeItem[]) {
+function scoreCuts(catalog: readonly AnimeItem[]) {
   const scored = catalog.flatMap(({ score }) => (score && score > 0 ? [score] : []));
   scored.sort((a, b) => a - b);
-  const cuts = [0.5, 0.75, 0.9].map((percentile) =>
+  return [0.5, 0.75, 0.9].map((percentile) =>
     scored.at(Math.floor((scored.length - 1) * percentile))
   );
+}
+
+export function recommendationSummary(catalog: readonly AnimeItem[]): RecommendationSummary {
+  const cuts = scoreCuts(catalog);
+  const { totals } = catalogProfile(catalog, cuts);
+  const size = Math.min(SAMPLE_SIZE, catalog.length);
+  const sample = Array.from({ length: size }, (_, i) => {
+    const { title, title_english, synopsis } = catalog[Math.floor((i * catalog.length) / size)];
+    return { title, title_english, synopsis };
+  });
+  return {
+    cuts,
+    sample,
+    bands: totals.map(({ total, labels }) => ({ total, labels: [...labels] })),
+  };
+}
+
+export interface RecommendationSummary {
+  cuts: ReturnType<typeof scoreCuts>;
+  sample: Pick<AnimeItem, 'title' | 'title_english' | 'synopsis'>[];
+  bands: { total: number; labels: [string, number][] }[];
+}
+
+const scorers = new WeakMap<RecommendationSummary, ReturnType<typeof createRecommendationText>>();
+function textModel(summary: RecommendationSummary) {
+  const existing = scorers.get(summary);
+  if (existing) return existing;
+  const model = createRecommendationText(summary.sample);
+  scorers.set(summary, model);
+  return model;
+}
+
+function catalogProfile(
+  catalog: readonly AnimeItem[],
+  cuts = scoreCuts(catalog),
+  summary?: RecommendationSummary
+) {
   const byId = new Map<number, CatalogTitle>();
   const totals = emptyBands();
 
@@ -52,14 +89,15 @@ function catalogProfile(catalog: readonly AnimeItem[]) {
       themes: Object.keys(anime.themes).map((theme) => `t:${theme}`),
     };
     byId.set(anime.mal_id, title);
-    count(title, totals);
+    if (!summary) count(title, totals);
   }
   let rankText: ReturnType<typeof createRecommendationText> | undefined;
   return {
     byId,
-    totals,
+    totals:
+      summary?.bands.map(({ total, labels }) => ({ total, labels: new Map(labels) })) ?? totals,
     textScore: (engaged: readonly AnimeItem[]) =>
-      (rankText ??= createRecommendationText(catalog))(engaged),
+      (rankText ??= summary ? textModel(summary) : createRecommendationText(catalog))(engaged),
   };
 }
 
@@ -124,12 +162,13 @@ export function prepareAnimeSearchRanker(
   catalog: readonly AnimeItem[],
   watchlist: WatchlistData | null,
   exactTitles: ReadonlySet<string>,
-  franchiseSignals: ReadonlyMap<number, number> = new Map()
+  franchiseSignals: ReadonlyMap<number, number> = new Map(),
+  summary?: RecommendationSummary
 ) {
   const saved = watchlist?.anime ?? {};
-  const cached = profiles.get(catalog);
-  const profile = cached ?? catalogProfile(catalog);
-  if (!cached) profiles.set(catalog, profile);
+  const cached = summary ? undefined : profiles.get(catalog);
+  const profile = cached ?? catalogProfile(catalog, summary?.cuts, summary);
+  if (!cached && !summary) profiles.set(catalog, profile);
   const observed = emptyBands();
   const engaged: AnimeItem[] = [];
   for (const id of Object.keys(saved)) {
@@ -158,6 +197,10 @@ export function prepareAnimeSearchRanker(
     }
     ranked.sort(sortRank);
 
+    return ranked;
+  }
+
+  function rerank(ranked: Rank[]) {
     // Keep this window fixed across pages, so pagination never moves candidates
     // across the boundary when the caller requests a different offset or size.
     if (engaged.length && ranked.length > 1) {
@@ -171,7 +214,10 @@ export function prepareAnimeSearchRanker(
   }
 
   return {
-    rank,
+    rank: (filtered: AnimeItem[]) => rerank(rank(filtered)),
+    initial: rank,
+    rerank,
+    textLimit: engaged.length ? RERANK_LIMIT : 0,
     explainMatch(anime: AnimeItem) {
       const title = profile.byId.get(anime.mal_id);
       const signals = title && preferences[title.band];

@@ -35,7 +35,7 @@ const mapBaseAnimeRow = (row: Record<string, unknown>): BaseAnimeItem => ({
   created_at: (row.created_at as string) || undefined,
 });
 
-const mapAnimeRow = (row: Record<string, unknown>): AnimeItem => ({
+export const mapAnimeRow = (row: Record<string, unknown>): AnimeItem => ({
   ...mapBaseAnimeRow(row),
   genres: JSON.parse((row.genres as string) || '{}'),
   themes: JSON.parse((row.themes as string) || '{}'),
@@ -61,7 +61,7 @@ const ANIME_ENRICHMENT_COLUMNS = [
   'image',
 ] as const;
 
-const nullable = (v: unknown) => v || null;
+const nullable = (v: string | number | undefined) => v || null;
 
 const buildAnimeUpsertStatement = (anime: AnimeItem) => ({
   sql: `

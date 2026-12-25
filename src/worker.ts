@@ -82,7 +82,8 @@ import { bindD1Database } from './db/client';
 import { getAnimeDetailSupplementalData } from './controllers/animeDetailService';
 import { getAnimeDetailCacheRecords } from './db/animeDetailCache';
 import { enrichAnimeRelations } from './controllers/animeDetailRelations';
-import { executeSearch } from './controllers/searchController';
+import { searchWithSnapshot } from './controllers/searchController';
+import { refreshSearchSummary } from './db/searchSummary';
 import { buildScheduleTimelineResponse, addScheduleItems } from './services/scheduleService';
 import { buildTasteRecommendations } from './recommendations';
 import { registerMangaRoutes } from './worker/mangaRoutes';
@@ -492,7 +493,7 @@ app.post('/api/search', optionalAuth, async (c) => {
     c.header('Cache-Control', 'private, no-store');
     if (!user) return c.json({ error: 'Sign in to sort by recommendations.' }, 401);
   }
-  const result = await executeSearch({
+  const result = await searchWithSnapshot({
     ...parsed.data,
     userId: user?.userId,
   });
@@ -1312,8 +1313,21 @@ export default {
   async scheduled(_event: ScheduledEvent, env: Env, _ctx: ExecutionContext) {
     bindD1Database(env.DB);
     console.log('Cron: refreshing anime and manga caches from D1');
-    await Promise.all([animeStore.setAnimeList(), mangaStore.setMangaList()]);
-    if (isWriteFrozenRequest('POST', env.WRITE_FREEZE)) return;
+    const frozen = isWriteFrozenRequest('POST', env.WRITE_FREEZE);
+    const anime = frozen
+      ? animeStore.setAnimeList()
+      : refreshSearchSummary().then(
+          (catalog) => animeStore.setAnimeList(catalog),
+          (error: unknown) => {
+            console.warn(
+              '[search] Summary refresh failed, refreshing catalog only',
+              error instanceof Error ? error.name : 'unknown'
+            );
+            return animeStore.setAnimeList();
+          }
+        );
+    await Promise.all([anime, mangaStore.setMangaList()]);
+    if (frozen) return;
     await refreshFranchiseIndex();
     console.log('Cron: caches and franchise index refreshed');
   },
