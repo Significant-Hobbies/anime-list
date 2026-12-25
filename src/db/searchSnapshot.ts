@@ -32,8 +32,12 @@ export async function openSearchSnapshot(timings?: SearchTimings) {
   const [summary, links] = await db.batch(
     [
       'SELECT generation,payload FROM anime_search_summary WHERE singleton=1 AND model=1',
-      `SELECT json_group_array(json_array(e.source_id,e.target_id,e.relation,c.mal_id,
-              COALESCE(NULLIF(c.title_english,''),c.title))) AS edges
+      // The ranker uses undirected links for affinity and directed links
+      // only for viewing order. Send a title only for a known predecessor.
+      `SELECT json_group_array(CASE WHEN c.mal_id IS NULL THEN
+          json_array(e.source_id,e.target_id,CASE e.relation WHEN 'sequel' THEN 1 WHEN 'prequel' THEN 2 ELSE 0 END)
+        ELSE json_array(e.source_id,e.target_id,CASE e.relation WHEN 'sequel' THEN 1 ELSE 2 END,
+              COALESCE(NULLIF(c.title_english,''),c.title)) END) AS edges
        FROM assistant_franchise_member_edges e
        LEFT JOIN anime_data c ON c.mal_id=CASE e.relation
          WHEN 'sequel' THEN e.source_id WHEN 'prequel' THEN e.target_id END
@@ -45,11 +49,12 @@ export async function openSearchSnapshot(timings?: SearchTimings) {
   const data = summary.rows[0]?.payload;
   if (typeof data !== 'string') return null;
   const names = new Map<number, { title: string }>();
-  type Link = [number, number, string, number | null, string | null];
+  type Link = [number, number, 0 | 1 | 2, string?];
+  const relations = ['related', 'sequel', 'prequel'] as const;
   const edges = links.rows.flatMap((row) =>
-    (JSON.parse(String(row.edges)) as Link[]).map(([sourceId, targetId, relation, id, title]) => {
-      if (id !== null && title !== null) names.set(id, { title });
-      return { sourceId, targetId, relation };
+    (JSON.parse(String(row.edges)) as Link[]).map(([sourceId, targetId, kind, title]) => {
+      if (title != null) names.set(kind === 1 ? sourceId : targetId, { title });
+      return { sourceId, targetId, relation: relations[kind] };
     })
   );
   return {
@@ -159,13 +164,19 @@ export function isDefaultSearch(filters: Filter[], defaultPopularity?: boolean) 
   );
 }
 
+// Default ranking, search results and watchlist cards share these fields.
+// Custom filters still fetch their own columns before ranking.
+const cardColumns = `c.mal_id,c.title,c.title_english,c.url,c.type,c.episodes,
+  c.score,c.scored_by,c.year,c.aired_from,c.status,c.members,c.favorites,
+  c.image,c.genres,c.themes,c.synopsis`;
+
 async function readDefaults(timings?: SearchTimings) {
   const start = performance.now();
   const where = buildAnimeSearchWhere(DEFAULT_ANIME_ADVANCED_FILTERS as Filter[], 'any')!;
   // ORDER BY mal_id forces a full table scan. Use the year index and sort the
   // matching subset locally before calculating recommendation scores.
   const result = await getDb().execute({
-    sql: `SELECT s.generation,c.* FROM anime_search_summary s
+    sql: `SELECT s.generation,${cardColumns} FROM anime_search_summary s
          LEFT JOIN anime_data c ON ${where.whereClause.slice(6)}
            AND (members>=${DEFAULT_ANIME_MIN_MEMBERS} OR lower(status)='currently airing')
          WHERE s.singleton=1`,
@@ -255,10 +266,10 @@ async function readHistory(userId: string, warm: boolean, timings?: SearchTiming
   const start = performance.now();
   const db = getDb();
   // Preserve all saved IDs, including titles absent from the catalog. Only
-  // the public c.* projection is passed through mapAnimeRow into the cache.
+  // the public card projection is passed through mapAnimeRow into the cache.
   const result = await db.execute({
     sql: `SELECT s.generation,aw.mal_id AS saved_id,aw.title AS saved_title,ut.name AS tag_name,
-                ${warm ? 'c.mal_id' : 'c.*'}
+                ${warm ? 'c.mal_id' : cardColumns}
          FROM anime_search_summary s
          LEFT JOIN anime_watchlist aw ON aw.user_id=?
          LEFT JOIN user_tags ut ON ut.id=aw.tag_id AND ut.user_id=aw.user_id
