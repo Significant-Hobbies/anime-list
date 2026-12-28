@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url":"https://anime.significanthobbies.com/anime/1"}
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type React from 'react';
@@ -374,26 +375,26 @@ it('does not count removing a title by selecting its active status', async () =>
   expect(track).not.toHaveBeenCalled();
 });
 
-it('counts only the first confirmed title-page status save, including edits', async () => {
+it('uses the one title-page save slot for a confirmed completion, never a failed attempt', async () => {
   const track = vi.fn();
   vi.stubGlobal('appHealth', { track });
-  fixture.status = 'Done';
+  fixture.status = 'Watching';
   fixture.failAdd = true;
   const first = render(detailPage('/search'));
   const change = async (from: string, to: string) => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit watchlist status: ' + from }));
     fireEvent.click(screen.getByRole('button', { name: to, exact: true }));
   };
-  await change('Done', 'Watching');
+  await change('Watching', 'Done');
   await screen.findByText(/couldn't confirm/);
   expect(track).not.toHaveBeenCalled();
   fixture.failAdd = false;
-  await change('Done', 'Watching');
-  await waitFor(() => expect(track.mock.calls).toEqual([['anime.status_saved']]));
+  await change('Watching', 'Done');
+  await waitFor(() => expect(track.mock.calls).toEqual([['anime.completed']]));
   first.unmount();
   render(detailPage('/search'));
-  await change('Watching', 'Done');
-  await waitFor(() => expect(fixture.status).toBe('Done'));
+  await change('Done', 'Watching');
+  await waitFor(() => expect(fixture.status).toBe('Watching'));
   expect(fixture.add).toHaveBeenCalledTimes(3);
   expect(track).toHaveBeenCalledOnce();
 });

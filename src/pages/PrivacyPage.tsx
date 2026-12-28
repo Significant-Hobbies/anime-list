@@ -23,10 +23,13 @@ export default function PrivacyPage() {
       <h2 className="mt-8 text-base font-semibold">Analytics</h2>
       <p className="mt-2">
         We use PostHog and SaaS Maker App Health for product analytics. App Health measures page
-        visits and selected homepage actions using page paths, action names, and a pseudonymous
-        browser identifier stored locally for up to 90 days where browser storage is available. The
-        search, discover, and stats action events do not include account details, search terms, or
-        watchlist contents. We do not use advertising pixels or remarketing.
+        visits and selected homepage, discovery and title-page actions using page paths, action
+        names, and a pseudonymous browser identifier stored locally for up to 90 days where browser
+        storage is available. The search, discover, and stats action events do not include account
+        details, search terms, or watchlist contents. The first confirmed title-page status save per
+        medium per page load may record a generic save or an anime completion. This event excludes
+        title IDs, titles, notes and account details. We do not use advertising pixels or
+        remarketing.
       </p>
 
       <h2 className="mt-8 text-base font-semibold">What we don&apos;t</h2>
