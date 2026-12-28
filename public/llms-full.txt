@@ -2,7 +2,7 @@
 
 > Filter and explore anime and manga titles from MyAnimeList with advanced search, statistics, schedules, and watchlists.
 
-Generated: 2026-12-02
+Generated: 2026-12-28
 
 ---
 <!-- source: https://anime.significanthobbies.com/ -->
