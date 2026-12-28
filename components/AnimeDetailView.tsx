@@ -263,7 +263,14 @@ export default function AnimeDetailView({
       { status, tagColor },
       {
         onSuccess: (result) => {
-          if (!isModal && result?.success === true) trackTitleStatusSaved('anime.status_saved');
+          if (
+            !isModal &&
+            result?.success === true &&
+            requestId === statusRequestSeq.current &&
+            identityKey === identityRef.current
+          ) {
+            trackTitleStatusSaved('anime.status_saved', { previous: currentStatus, next: status });
+          }
         },
         onError: () => reconcileFailedStatusSave(requestId, identityKey),
       }
