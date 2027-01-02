@@ -108,7 +108,7 @@ export const libraryTools = [
     output: z.object({ items: z.array(z.union([entryOutput, compactEntry])), ...page }),
     run: async (args, ctx) => {
       const result = await readLibraryPage(ctx.userId, args);
-      if (args.view === 'full') return result;
+      if (args.view !== 'compact') return result;
       return {
         ...result,
         items: result.items.map(({ media_type, catalog_id, title, watch_status }) => ({
