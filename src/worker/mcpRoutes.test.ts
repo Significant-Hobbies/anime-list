@@ -51,37 +51,22 @@ describe('handleMcpRequest', () => {
         'search_manga',
         'list_search_fields',
         'list_filter_actions',
+        'get_manga_watchlist_enriched',
         'get_anime_detail',
         'get_manga_detail',
         'get_anime_stats',
         'get_manga_stats',
         'get_catalog_updates',
         'get_random_anime',
+        'list_watchlist',
+        'list_manga_watchlist',
         'list_watchlist_tags',
+        'get_watchlist_enriched',
         'get_schedule_items',
         'get_schedule_timeline',
       ])
     );
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toContain('get_watchlist');
-    for (const retired of [
-      'list_watchlist',
-      'list_manga_watchlist',
-      'get_watchlist_enriched',
-      'get_manga_watchlist_enriched',
-    ]) {
-      expect(names).not.toContain(retired);
-      const response = await mcpCall(
-        'tools/call',
-        { name: retired, arguments: {} },
-        'Bearer anime_list_fixture'
-      );
-      const reply = await response.json();
-      expect(reply.result).toMatchObject({
-        isError: true,
-        structuredContent: { error: { code: 'not_found', retryable: false } },
-      });
-    }
     expect(names).toContain('upsert_watchlist_entries');
     expect(tools.find((tool: { name: string }) => tool.name === 'semantic_search')?.title).toBe(
       'Search by story or trope'
@@ -185,7 +170,7 @@ describe('handleMcpRequest', () => {
 
   it('rejects an owner watchlist read before making an upstream request', async () => {
     const res = await mcpCall('tools/call', {
-      name: 'get_watchlist',
+      name: 'list_watchlist',
       arguments: {},
     });
     expect(res.status).toBe(200);
@@ -198,7 +183,7 @@ describe('handleMcpRequest', () => {
   it('rejects browser-session JWTs for owner tools', async () => {
     const res = await mcpCall(
       'tools/call',
-      { name: 'get_watchlist', arguments: {} },
+      { name: 'list_watchlist', arguments: {} },
       'Bearer header.payload.signature'
     );
     const body = await res.json();
@@ -216,7 +201,7 @@ describe('handleMcpRequest', () => {
     const bearer = 'Bearer header.payload.signature';
     const res = await mcpCall(
       'tools/call',
-      { name: 'list_watchlist_tags', arguments: {} },
+      { name: 'list_watchlist', arguments: {} },
       bearer,
       true
     );
@@ -343,7 +328,7 @@ describe('handleMcpRequest', () => {
 
     const res = await mcpCall(
       'tools/call',
-      { name: 'list_watchlist_tags', arguments: {} },
+      { name: 'list_watchlist', arguments: {} },
       'Bearer anime_list_revoked'
     );
     const body = await res.json();
@@ -360,8 +345,7 @@ describe('handleMcpRequest', () => {
       Response.json({
         items: Array.from({ length: 23 }, (_, index) => ({
           id: String(101 + index),
-          tag: 'Done',
-          count: 1,
+          status: 'Done',
         })),
         total: 123,
         nextOffset: null,
@@ -372,7 +356,7 @@ describe('handleMcpRequest', () => {
 
     const res = await mcpCall(
       'tools/call',
-      { name: 'list_watchlist_tags', arguments: { limit: 50, offset: 100 } },
+      { name: 'list_watchlist', arguments: { limit: 50, offset: 100 } },
       'Bearer anime_list_valid'
     );
     const body = await res.json();
@@ -382,7 +366,7 @@ describe('handleMcpRequest', () => {
     expect(data).toMatchObject({ total: 123, nextOffset: null, hasMore: false });
     expect(body.result.structuredContent.truncated).toBe(false);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      'http://localhost:8787/api/watchlist/tags?limit=50&offset=100'
+      'http://localhost:8787/api/watchlist?limit=50&offset=100'
     );
   });
 
@@ -391,7 +375,7 @@ describe('handleMcpRequest', () => {
       'fetch',
       vi.fn().mockResolvedValue(
         Response.json({
-          items: [{ id: '1', tag: 'Watching', count: 1 }],
+          items: [{ id: '1', status: 'Watching' }],
           total: 2,
           nextOffset: 1,
           hasMore: true,
@@ -400,7 +384,7 @@ describe('handleMcpRequest', () => {
     );
     const res = await mcpCall(
       'tools/call',
-      { name: 'list_watchlist_tags', arguments: { limit: 1, offset: 0 } },
+      { name: 'list_watchlist', arguments: { limit: 1, offset: 0 } },
       'Bearer anime_list_valid'
     );
     const body = await res.json();
@@ -473,7 +457,11 @@ describe('handleMcpRequest', () => {
   it.each([
     ['search_anime', 'pagesize'],
     ['search_manga', 'pagesize'],
+    ['list_watchlist', 'limit'],
     ['list_watchlist_tags', 'limit'],
+    ['list_manga_watchlist', 'limit'],
+    ['get_watchlist_enriched', 'limit'],
+    ['get_manga_watchlist_enriched', 'limit'],
   ])('follows %s nextCall across 100 rows through the terminal page', async (name, sizeKey) => {
     const rows = Array.from({ length: 223 }, (_, index) => ({
       id: name === 'list_watchlist_tags' ? String(index + 1) : index + 1,

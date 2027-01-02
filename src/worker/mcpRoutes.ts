@@ -11,9 +11,12 @@ import { NUMERIC_FIELDS } from '../types/anime';
 import { MANGA_NUMERIC_FIELDS } from '../types/manga';
 import { READ_PAGE_MAX } from './readPagination';
 
-// Catalog and legacy status-tag adapters dispatch to REST with the caller's
-// verified bearer. Assistant tools resolve their own scoped session.
-// Browser cookies and browser-session JWTs are excluded from both paths.
+// MCP server: a thin protocol adapter over the existing /api/* endpoints.
+// Each tool dispatches to the corresponding endpoint and returns the body.
+// Public tools send no auth header; watchlist tools forward the caller's
+// PAT Authorization header or a product-verified federated bearer so the
+// existing requireAuth middleware handles authentication. Browser-session
+// JWTs and cookies are intentionally excluded.
 
 const AUTH_ERROR_MESSAGE =
   'Authentication required: provide a valid Personal Access Token (anime_list_...) via the Authorization header. Create a token at /mcp.';
@@ -228,6 +231,26 @@ const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: 'list_watchlist',
+    description:
+      'Use get_watchlist for filtered anime and manga entries, ratings and notes. This compact anime view pages entries in MAL ID order. Follow nextCall to continue. Requires a connected account.',
+    method: 'GET',
+    path: '/api/watchlist',
+    auth: true,
+    buildUrl: (origin, a) => `${origin}/api/watchlist?limit=${a.limit}&offset=${a.offset}`,
+    inputSchema: watchlistPageInput,
+  },
+  {
+    name: 'list_manga_watchlist',
+    description:
+      'Use get_watchlist for filtered anime and manga entries, ratings and notes. This compact manga view pages entries in MAL ID order. Follow nextCall to continue. Requires a connected account.',
+    method: 'GET',
+    path: '/api/manga/watchlist',
+    auth: true,
+    buildUrl: (origin, a) => `${origin}/api/manga/watchlist?limit=${a.limit}&offset=${a.offset}`,
+    inputSchema: watchlistPageInput,
+  },
+  {
     name: 'list_watchlist_tags',
     description:
       'For classification tags across anime and manga, use list_library_tags. This view includes anime watch status tags. Follow nextCall to continue. Requires a connected account.',
@@ -235,6 +258,27 @@ const TOOLS: ToolDef[] = [
     path: '/api/watchlist/tags',
     auth: true,
     buildUrl: (origin, a) => `${origin}/api/watchlist/tags?limit=${a.limit}&offset=${a.offset}`,
+    inputSchema: watchlistPageInput,
+  },
+  {
+    name: 'get_manga_watchlist_enriched',
+    description:
+      'Use get_watchlist for filtered anime and manga entries, ratings and notes. This manga view adds catalog titles, genres and scores. Follow nextCall to continue. Requires a connected account.',
+    method: 'GET',
+    path: '/api/manga/watchlist/enriched',
+    auth: true,
+    buildUrl: (origin, a) =>
+      `${origin}/api/manga/watchlist/enriched?limit=${a.limit}&offset=${a.offset}`,
+    inputSchema: watchlistPageInput,
+  },
+  {
+    name: 'get_watchlist_enriched',
+    description:
+      'Use get_watchlist for filtered anime and manga entries, ratings and notes. This anime view adds catalog titles, genres and scores. Follow nextCall to continue. Requires a connected account.',
+    method: 'GET',
+    path: '/api/watchlist/enriched',
+    auth: true,
+    buildUrl: (origin, a) => `${origin}/api/watchlist/enriched?limit=${a.limit}&offset=${a.offset}`,
     inputSchema: watchlistPageInput,
   },
 ];
@@ -606,19 +650,13 @@ export async function handleMcpRequest(
       const text =
         Array.isArray(content) && typeof content[0]?.text === 'string' ? content[0].text : '';
       const invalid = text.includes('Invalid arguments for tool');
-      const error = /\bTool [a-zA-Z0-9_.-]+ not found$/.test(text)
-        ? {
-            code: 'not_found',
-            message: 'Unknown tool. Refresh the tool list before choosing a replacement.',
-            retryable: false,
-          }
-        : invalid
-          ? { code: 'invalid_argument', message: text.slice(0, 1500), retryable: false }
-          : {
-              code: 'upstream_unavailable',
-              message: 'The tool could not complete the request.',
-              retryable: true,
-            };
+      const error = invalid
+        ? { code: 'invalid_argument', message: text.slice(0, 1500), retryable: false }
+        : {
+            code: 'upstream_unavailable',
+            message: 'The tool could not complete the request.',
+            retryable: true,
+          };
       return send(
         {
           ...message,

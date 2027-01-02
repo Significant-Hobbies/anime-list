@@ -42,7 +42,7 @@ Endpoint:  https://anime.significanthobbies.com/api/mcp
 
 ## Personal tools
 
-- get_watchlist  — Filter anime and manga by status, tags or rating. Use view: compact for titles and statuses only.
+- get_watchlist  — Filter your anime and manga by status, tags or rating and page through the results.
 
 - get_watchlist_entry  — Read one season or manga entry by catalog ID.
 
@@ -68,7 +68,15 @@ Endpoint:  https://anime.significanthobbies.com/api/mcp
 
 - remove_watchlist_entries  — Remove explicitly selected entries with write permission.
 
+- get_manga_watchlist_enriched  — Your manga list with titles, chapters, genres, and scores.
+
+- list_watchlist  — Your anime watchlist with statuses.
+
+- list_manga_watchlist  — Your manga watchlist with statuses.
+
 - list_watchlist_tags  — Legacy watch statuses with per-status counts.
+
+- get_watchlist_enriched  — Your watchlist joined with catalog metadata (title, image, score, genres).
 
 ## Client configuration
 
