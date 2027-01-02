@@ -47,7 +47,7 @@ const PUBLIC_TOOLS = [
 const AUTH_TOOLS = [
   {
     name: 'get_watchlist',
-    desc: 'Filter your anime and manga by status, tags or rating and page through the results.',
+    desc: 'Filter anime and manga by status, tags or rating. Use view: compact for titles and statuses only.',
   },
   { name: 'get_watchlist_entry', desc: 'Read one season or manga entry by catalog ID.' },
   { name: 'get_schedule_items', desc: 'Read the titles and viewing pace in your plan.' },
@@ -85,17 +85,7 @@ const AUTH_TOOLS = [
     name: 'remove_watchlist_entries',
     desc: 'Remove explicitly selected entries with write permission.',
   },
-  {
-    name: 'get_manga_watchlist_enriched',
-    desc: 'Your manga list with titles, chapters, genres, and scores.',
-  },
-  { name: 'list_watchlist', desc: 'Your anime watchlist with statuses.' },
-  { name: 'list_manga_watchlist', desc: 'Your manga watchlist with statuses.' },
   { name: 'list_watchlist_tags', desc: 'Legacy watch statuses with per-status counts.' },
-  {
-    name: 'get_watchlist_enriched',
-    desc: 'Your watchlist joined with catalog metadata (title, image, score, genres).',
-  },
 ];
 
 const CLAUDE_CONFIG = `{

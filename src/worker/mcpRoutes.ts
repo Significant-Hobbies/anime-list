@@ -231,26 +231,6 @@ const TOOLS: ToolDef[] = [
     },
   },
   {
-    name: 'list_watchlist',
-    description:
-      'Use get_watchlist for filtered anime and manga entries, ratings and notes. This compact anime view pages entries in MAL ID order. Follow nextCall to continue. Requires a connected account.',
-    method: 'GET',
-    path: '/api/watchlist',
-    auth: true,
-    buildUrl: (origin, a) => `${origin}/api/watchlist?limit=${a.limit}&offset=${a.offset}`,
-    inputSchema: watchlistPageInput,
-  },
-  {
-    name: 'list_manga_watchlist',
-    description:
-      'Use get_watchlist for filtered anime and manga entries, ratings and notes. This compact manga view pages entries in MAL ID order. Follow nextCall to continue. Requires a connected account.',
-    method: 'GET',
-    path: '/api/manga/watchlist',
-    auth: true,
-    buildUrl: (origin, a) => `${origin}/api/manga/watchlist?limit=${a.limit}&offset=${a.offset}`,
-    inputSchema: watchlistPageInput,
-  },
-  {
     name: 'list_watchlist_tags',
     description:
       'For classification tags across anime and manga, use list_library_tags. This view includes anime watch status tags. Follow nextCall to continue. Requires a connected account.',
@@ -258,27 +238,6 @@ const TOOLS: ToolDef[] = [
     path: '/api/watchlist/tags',
     auth: true,
     buildUrl: (origin, a) => `${origin}/api/watchlist/tags?limit=${a.limit}&offset=${a.offset}`,
-    inputSchema: watchlistPageInput,
-  },
-  {
-    name: 'get_manga_watchlist_enriched',
-    description:
-      'Use get_watchlist for filtered anime and manga entries, ratings and notes. This manga view adds catalog titles, genres and scores. Follow nextCall to continue. Requires a connected account.',
-    method: 'GET',
-    path: '/api/manga/watchlist/enriched',
-    auth: true,
-    buildUrl: (origin, a) =>
-      `${origin}/api/manga/watchlist/enriched?limit=${a.limit}&offset=${a.offset}`,
-    inputSchema: watchlistPageInput,
-  },
-  {
-    name: 'get_watchlist_enriched',
-    description:
-      'Use get_watchlist for filtered anime and manga entries, ratings and notes. This anime view adds catalog titles, genres and scores. Follow nextCall to continue. Requires a connected account.',
-    method: 'GET',
-    path: '/api/watchlist/enriched',
-    auth: true,
-    buildUrl: (origin, a) => `${origin}/api/watchlist/enriched?limit=${a.limit}&offset=${a.offset}`,
     inputSchema: watchlistPageInput,
   },
 ];

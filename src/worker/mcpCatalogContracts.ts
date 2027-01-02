@@ -96,8 +96,6 @@ export const catalogOutputs: Record<string, z.ZodType> = {
       )
       .max(200),
   }),
-  list_watchlist: listPage,
-  list_manga_watchlist: listPage,
   list_watchlist_tags: listPage.extend({
     items: z.array(
       z.looseObject({
@@ -108,6 +106,4 @@ export const catalogOutputs: Record<string, z.ZodType> = {
       })
     ),
   }),
-  get_watchlist_enriched: listPage,
-  get_manga_watchlist_enriched: listPage,
 };

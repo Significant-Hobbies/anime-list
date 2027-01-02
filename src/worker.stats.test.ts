@@ -12,6 +12,7 @@ import * as apiTokens from './db/apiTokens';
 import * as catalogStats from './db/catalogStats';
 import * as users from './db/users';
 import * as watchlists from './db/watchlist';
+import * as library from './assistant/library';
 
 const JWT_SECRET = 'worker-stats-test-secret';
 const catalog = [1, 2].map((mal_id) => ({
@@ -94,6 +95,15 @@ beforeEach(() => {
     user: { id: 'private-user', name: 'Private' },
     manga: { '1': { id: '1', status: 'Completed' }, '2': { id: '2', status: 'Watching' } },
   });
+  vi.spyOn(library, 'readLibraryPage').mockResolvedValue({
+    items: [],
+    total: 0,
+    returned: 0,
+    offset: 0,
+    limit: 50,
+    nextOffset: null,
+    hasMore: false,
+  });
 });
 
 afterEach(() => {
@@ -146,48 +156,21 @@ it('uses only the MCP bearer to scope watchlist reads through the Worker API', a
   vi.spyOn(apiTokens, 'touchApiTokenLastUsed').mockResolvedValue();
 
   expect(
-    await callMcp('list_watchlist', { Cookie: `mal_auth_token=${await signedToken()}` })
+    await callMcp('get_watchlist', { Cookie: `mal_auth_token=${await signedToken()}` })
   ).toMatchObject({
     result: { structuredContent: { ok: false, error: { code: 'unauthorized' } } },
   });
-  expect(watchlists.getAnimeWatchlist).not.toHaveBeenCalled();
+  expect(library.readLibraryPage).not.toHaveBeenCalled();
 
-  expect(await callMcp('list_watchlist', { Authorization: `Bearer ${token}` })).toMatchObject({
-    result: { structuredContent: { ok: true, data: { total: 2 } } },
+  expect(await callMcp('get_watchlist', { Authorization: `Bearer ${token}` })).toMatchObject({
+    result: { structuredContent: { total: 0, items: [] } },
   });
   expect(resolveToken).toHaveBeenCalledExactlyOnceWith(token);
-  expect(watchlists.getAnimeWatchlist).toHaveBeenCalledExactlyOnceWith('private-user');
-  expect(fetchMock).not.toHaveBeenCalled();
-});
-
-it('follows a real MCP continuation through enriched manga rows beyond 50', async () => {
-  vi.spyOn(apiTokens, 'resolveApiToken').mockResolvedValue({
-    userId: 'private-user',
-    tokenId: 'fixture',
-  });
-  vi.spyOn(apiTokens, 'touchApiTokenLastUsed').mockResolvedValue();
-  const headers = { Authorization: 'Bearer anime_list_fixture' };
-  vi.mocked(watchlists.getMangaWatchlist).mockResolvedValue({
-    user: { id: 'private-user', name: 'Private' },
-    manga: Object.fromEntries(
-      Array.from({ length: 101 }, (_, i) => [
-        String(i + 1),
-        { id: String(i + 1), status: 'Completed' },
-      ])
-    ),
-  });
-  const first = (await callMcp('get_manga_watchlist_enriched', headers, { limit: 100 })).result
-    .structuredContent;
-  expect(first.data.items.map((r: { mal_id: string }) => r.mal_id)).toEqual(
-    Array.from({ length: 100 }, (_, i) => String(i + 1))
+  expect(library.readLibraryPage).toHaveBeenCalledExactlyOnceWith(
+    'private-user',
+    expect.objectContaining({ offset: 0, limit: 50 })
   );
-  expect(first.data.items[0].title).toBe('Title 1');
-  const finalPage = await callMcp(first.nextCall.name, headers, first.nextCall.arguments);
-  expect(finalPage.result.structuredContent).toMatchObject({
-    ok: true,
-    nextCall: null,
-    data: { items: [{ mal_id: '101' }], total: 101 },
-  });
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it('uses the verified OAuth subject to scope an MCP watchlist read', async () => {
@@ -204,11 +187,14 @@ it('uses the verified OAuth subject to scope an MCP watchlist read', async () =>
     created_at: '2026-01-01',
   });
 
-  expect(await callMcp('list_watchlist', { Authorization: `Bearer ${token}` })).toMatchObject({
-    result: { structuredContent: { ok: true, data: { total: 2 } } },
+  expect(await callMcp('get_watchlist', { Authorization: `Bearer ${token}` })).toMatchObject({
+    result: { structuredContent: { total: 0, items: [] } },
   });
   expect(lookup).toHaveBeenCalledWith('google-fixture');
-  expect(watchlists.getAnimeWatchlist).toHaveBeenCalledExactlyOnceWith('private-user');
+  expect(library.readLibraryPage).toHaveBeenCalledExactlyOnceWith(
+    'private-user',
+    expect.objectContaining({ offset: 0, limit: 50 })
+  );
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

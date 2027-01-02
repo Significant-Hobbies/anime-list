@@ -116,6 +116,29 @@ describe('scoped MCP tracking journey', () => {
     }
     expect(sqlite.prepare('SELECT count(*) AS n FROM anime_watchlist').get()?.n).toBe(0);
   });
+  it('pages 101 manga through the same reader without mixing owners or media', async () => {
+    const token = (await createApiToken('paged', 'reader')).token;
+    sqlite.exec("INSERT INTO user_tags(id,user_id,name) VALUES('paged-tag','paged','Completed')");
+    const insert = sqlite.prepare(
+      "INSERT INTO manga_watchlist(user_id,mal_id,tag_id) VALUES('paged',?,'paged-tag')"
+    );
+    for (let id = 1; id <= 101; id++) insert.run(String(id));
+    const args = { media_type: 'manga', limit: 100 };
+    const first = (await call('get_watchlist', args, token)).structuredContent;
+    expect(first.items.map((item: { catalog_id: number }) => item.catalog_id)).toEqual(
+      Array.from({ length: 100 }, (_, i) => i + 1)
+    );
+    expect(first.items[0]).toMatchObject({ title: 'Fantasy manga', catalog_score: 8 });
+    const last = (await call('get_watchlist', { ...args, offset: first.nextOffset }, token))
+      .structuredContent;
+    expect(last).toMatchObject({
+      total: 101,
+      items: [{ catalog_id: 101 }],
+      nextOffset: null,
+      hasMore: false,
+    });
+    expect((await call('get_watchlist', args, second)).structuredContent.total).toBe(0);
+  });
   it('tracks seven exact seasons, preserves ratings, isolates owners and supports manga with the same ID', async () => {
     expect((await call('upsert_watchlist_entries', set)).structuredContent.succeeded).toBe(1);
     const bulk = {
@@ -140,6 +163,21 @@ describe('scoped MCP tracking journey', () => {
       (await call('upsert_watchlist_entries', { entries: [manga], user_authorized: true }))
         .structuredContent.succeeded
     ).toBe(1);
+    const compact = (await call('get_watchlist', { media_type: 'manga', view: 'compact' }, reader))
+      .structuredContent;
+    expect(compact.total).toBe(1);
+    expect(compact.items).toEqual([
+      { media_type: 'manga', catalog_id: 1, watch_status: 'Delaying', title: expect.any(String) },
+    ]);
+    const last = (
+      await call(
+        'get_watchlist',
+        { media_type: 'anime', limit: 4, offset: page.nextOffset },
+        reader
+      )
+    ).structuredContent;
+    expect(last).toMatchObject({ total: 7, returned: 3, nextOffset: null, hasMore: false });
+    expect(last.items.map((item: { catalog_id: number }) => item.catalog_id)).toEqual([5, 6, 7]);
     expect(
       (
         await call('upsert_watchlist_entries', {
