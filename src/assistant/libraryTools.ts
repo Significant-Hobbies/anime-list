@@ -19,6 +19,12 @@ import {
 } from './librarySchemas';
 
 const exampleKey = { media_type: 'anime', catalog_id: 5114 };
+const compactEntry = entryOutput.pick({
+  media_type: true,
+  catalog_id: true,
+  title: true,
+  watch_status: true,
+});
 const page = {
   returned: z.number(),
   offset: z.number(),
@@ -90,7 +96,7 @@ export const libraryTools = [
     name: 'get_watchlist',
     access: 'read',
     description:
-      'Read your anime and manga library. Filter by media, canonical or custom watch status, personal rating, and classification tags. Follow nextOffset to continue.',
+      'Read your anime and manga library. Filter by media, canonical or custom watch status, personal rating, and classification tags. Use view=compact for IDs, titles and statuses only. Follow nextOffset to continue.',
     example: {
       media_type: 'anime',
       watch_statuses: ['Done', 'Watching'],
@@ -98,9 +104,21 @@ export const libraryTools = [
       limit: 50,
       offset: 0,
     },
-    input: libraryPage,
-    output: z.object({ items: z.array(entryOutput), ...page }),
-    run: (args, ctx) => readLibraryPage(ctx.userId, args),
+    input: libraryPage.extend({ view: z.enum(['compact', 'full']).default('full') }),
+    output: z.object({ items: z.array(z.union([entryOutput, compactEntry])), ...page }),
+    run: async (args, ctx) => {
+      const result = await readLibraryPage(ctx.userId, args);
+      if (args.view !== 'compact') return result;
+      return {
+        ...result,
+        items: result.items.map(({ media_type, catalog_id, title, watch_status }) => ({
+          media_type,
+          catalog_id,
+          title,
+          watch_status,
+        })),
+      };
+    },
   }),
   defineTool({
     name: 'get_watchlist_entry',
