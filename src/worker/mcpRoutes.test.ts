@@ -71,9 +71,16 @@ describe('handleMcpRequest', () => {
       'get_manga_watchlist_enriched',
     ]) {
       expect(names).not.toContain(retired);
-      const response = await mcpCall('tools/call', { name: retired, arguments: {} });
+      const response = await mcpCall(
+        'tools/call',
+        { name: retired, arguments: {} },
+        'Bearer anime_list_fixture'
+      );
       const reply = await response.json();
-      expect(reply.error ?? reply.result?.isError).toBeTruthy();
+      expect(reply.result).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: 'not_found', retryable: false } },
+      });
     }
     expect(names).toContain('upsert_watchlist_entries');
     expect(tools.find((tool: { name: string }) => tool.name === 'semantic_search')?.title).toBe(

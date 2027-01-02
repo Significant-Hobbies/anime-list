@@ -11,12 +11,9 @@ import { NUMERIC_FIELDS } from '../types/anime';
 import { MANGA_NUMERIC_FIELDS } from '../types/manga';
 import { READ_PAGE_MAX } from './readPagination';
 
-// MCP server: a thin protocol adapter over the existing /api/* endpoints.
-// Each tool dispatches to the corresponding endpoint and returns the body.
-// Public tools send no auth header; watchlist tools forward the caller's
-// PAT Authorization header or a product-verified federated bearer so the
-// existing requireAuth middleware handles authentication. Browser-session
-// JWTs and cookies are intentionally excluded.
+// Catalog and legacy status-tag adapters dispatch to REST with the caller's
+// verified bearer. Assistant tools resolve their own scoped session.
+// Browser cookies and browser-session JWTs are excluded from both paths.
 
 const AUTH_ERROR_MESSAGE =
   'Authentication required: provide a valid Personal Access Token (anime_list_...) via the Authorization header. Create a token at /mcp.';
@@ -609,13 +606,19 @@ export async function handleMcpRequest(
       const text =
         Array.isArray(content) && typeof content[0]?.text === 'string' ? content[0].text : '';
       const invalid = text.includes('Invalid arguments for tool');
-      const error = invalid
-        ? { code: 'invalid_argument', message: text.slice(0, 1500), retryable: false }
-        : {
-            code: 'upstream_unavailable',
-            message: 'The tool could not complete the request.',
-            retryable: true,
-          };
+      const error = /\bTool [a-zA-Z0-9_.-]+ not found$/.test(text)
+        ? {
+            code: 'not_found',
+            message: 'Unknown tool. Refresh the tool list before choosing a replacement.',
+            retryable: false,
+          }
+        : invalid
+          ? { code: 'invalid_argument', message: text.slice(0, 1500), retryable: false }
+          : {
+              code: 'upstream_unavailable',
+              message: 'The tool could not complete the request.',
+              retryable: true,
+            };
       return send(
         {
           ...message,
